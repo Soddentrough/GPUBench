@@ -21,7 +21,7 @@ All Slang (`shaders/slang/*.slang`, compiled via `slangc`), GLSL (`#version 460`
 - **Memory Management**: Managed via **VulkanMemoryAllocator (VMA 3.5.0)** with `VK_EXT_memory_budget`, `VK_KHR_buffer_device_address` (Vulkan 1.2/1.4 core), and ReBAR (`HOST_VISIBLE | DEVICE_LOCAL`) awareness, plus persistent disk-backed `VkPipelineCache` keyed by `(vendorID, deviceID, pipelineCacheUUID)`.
 - **Matrix, Sparsity & Cooperative Vector**: `VK_KHR_cooperative_matrix` (dynamic `(M, N, K)` tile selection via specialization constants), `VK_KHR_shader_bfloat16`, `VK_EXT_shader_float8`, `VK_EXT_shader_ocp_microscaling_types` (`Float6E3M2EXT` / `Float4E2M1EXT`), and `VK_NV_cooperative_vector` (`coopvecNV` inference matmul+bias+ReLU).
 - **Hardware Ray Tracing & Execution Reordering**: `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`, `VK_KHR_ray_tracing_pipeline`, `VK_EXT_ray_tracing_invocation_reorder` (SER), and `VK_EXT_opacity_micromap` (2-state / 4-state hardware Opacity Micromaps).
-- **GPU-Driven Scheduling**: `VK_EXT_device_generated_commands` (DGC wavefront compaction and indirect execution sets).
+- **GPU-Driven Scheduling & Graphics Pipeline**: `VK_EXT_device_generated_commands` (DGC wavefront compaction and indirect execution sets), `VK_EXT_mesh_shader` (Task/Mesh shader geometry pipeline in F4 Showcase), `VK_KHR_fragment_shader_barycentric`, and `VK_KHR_dynamic_rendering`.
 
 **Affected Files**:
 - `shaders/slang/*.slang`, `shaders/slang/modules/*.slang`, `shaders/*.comp`, `shaders/*.rgen`, `shaders/*.rmiss`, `shaders/*.rchit`, `shaders/*.rahit`
@@ -57,7 +57,9 @@ OpenCL kernels in `kernels/*.cl` use `fma`, vector arithmetic, and hardware capa
 | **ImPlot** | `v1.1` | Real-time hardware telemetry charts & Empirical Roofline log-log plotting |
 | **CLI11** | `2.7.2` | Unified CLI argument parsing across `gpubench` and `gpubench-gui` |
 | **yyjson** | `0.13.0` | RFC 8259 typed JSON serialization & parsing (unified v2.0 schema) |
-| **SDL3** | `3.x` | Cross-platform windowing, Vulkan surface creation, and HiDPI display scaling |
+| **cgltf** | `1.15` | Clean-room glTF 2.0 scene loading (`sponza.glb`, `toycar.glb`) |
+| **stb_image / stb_image_write** | `2.30` / `1.16` | PNG texture decoding and render/screenshot export |
+| **SDL3** | `3.4.16` (3.x) | Cross-platform windowing, Vulkan surface creation, and HiDPI display scaling |
 
 ## Build & Runtime Requirements
 

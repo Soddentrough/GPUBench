@@ -15,8 +15,9 @@ GPUBench is a high-performance cross-platform GPU benchmarking tool designed to 
   - **Raw Hardware BVH Traversal (`RayRawTraversal`)**: Hardware BVH8 node traversal evaluating zero-overhead in-register ray queries (Coherent Triangles & 64-Layer `VK_GEOMETRY_TYPE_AABBS_KHR` Box Stress).
   - **Real-World Material & Spatial Ray Divergence (`RayDivergence`, `RayAnyHit`, `RayASBuild`, `RayPayload`)**: Heterogeneous PBR material shading, parametric cone divergence, 16-layer AnyHit cutout stacks, BLAS/TLAS build/refit throughput, and 16B–256B payload register pressure.
 - **Comprehensive Compute, Structured Sparsity & Cooperative Vector**:
-  - **Hardware Arithmetic & Tensor Types**: FP64, FP32, DualIssue (`VOPD` / concurrent FP32+INT32), FP16, BF16 (`VK_KHR_shader_bfloat16` & HIP `__hip_bfloat16` with automatic ISA emulation detection), FP8, INT8, INT4 (`gfx12+` sub-byte `iu4` WMMA & dynamic `(M, N, K)` Cooperative Matrix tile selection), and OCP Microscaling **MXFP6** (`Float6E3M2EXT`) / **MXFP4** (`Float4E2M1EXT`).
-  - **2:4 Structured Sparsity (`SparseMatrix`) & Cooperative Vector (`CoopVector`)**: Evaluates 2:4 structured sparse tensor throughput vs. dense Cooperative Matrix baselines and `VK_NV_cooperative_vector` (`coopvecNV`) per-thread inference matmul+bias+ReLU kernels.
+  - **Hardware Arithmetic & Tensor Types**: FP64, FP32, DualIssue (`VOPD` / concurrent FP32+INT32), FP16, BF16 (`VK_KHR_shader_bfloat16` & HIP `__hip_bfloat16` with automatic ISA emulation detection), FP8, INT8, ROCm-only INT4 (`gfx12+` / RDNA 3/4 `iu4` WMMA), and OCP Microscaling **MXFP6** (`Float6E3M2EXT`) / **MXFP4** (`Float4E2M1EXT`), plus dynamic `(M, N, K)` Vulkan `VK_KHR_cooperative_matrix` tile selection for FP16/BF16/FP8/INT8.
+  - **2:4 Structured Sparsity (`SparseMatrix`) & Cooperative Vector (`CoopVector`)**: Evaluates ROCm 2:4 structured sparse FP16/FP8/INT8 matrix throughput and Vulkan `VK_NV_cooperative_vector` (`coopvecNV`) per-thread inference matmul+bias+ReLU kernels vs. shader baselines.
+  - **F4 Optimization Showcase (`gpubench-gui`)**: Interactive 3-era rendering comparison (**Naive** tessellation/overdraw vs. **Legacy** G-Buffer MultiDrawIndirect vs. **Modern Vulkan 1.4** Task/Mesh shaders + Two-Phase Hi-Z occlusion culling + Visibility Buffer + DGC ExecutionSet) with diagnostic lenses and split-wipe PSNR parity.
 - **Memory, Cache Hierarchy & PCIe / ReBAR / Multi-GPU P2P Interconnect**:
   - **Device & Cache Hierarchy**: Device VRAM Bandwidth, L0/L1/L2/L3 Cache Bandwidth, L0 Cache Latency, and lazy per-tier cache latency curves (16 KB to 256 MB).
   - **Host-Device Interconnect (`Interconnect`) & Host SIMD (`SysMem`)**: Pinned-DMA Host-to-Device (`H2D`), Device-to-Host (`D2H`), full-duplex bidirectional `H2D+D2H`, ReBAR CPU->VRAM write bandwidth, APU unified-memory atomic coherency latency, Multi-GPU Peer-to-Peer (`P2P`), AVX-512 / AVX2 / ARM64 NEON non-temporal host streaming, and Windows/Linux 2 MB Large Pages.
@@ -41,7 +42,7 @@ GPUBench provides both a standalone graphical workstation profiler built on a sh
 
 ### Graphical User Interface (GUI)
 
-The Workstation Profiler dashboard (`gpubench-gui`) shares its `VkInstance` and `VkDevice` directly with the Vulkan 1.4 compute engine—enabling zero-disk-roundtrip GPU VRAM ray tracing previews, real-time cross-platform telemetry charts, interactive log-log Empirical Roofline inspection, dynamic Ctrl+Scroll DPI zoom without `vkDeviceWaitIdle` stalls, and unified v2.0 JSON comparison:
+The Workstation Profiler dashboard (`gpubench-gui`) shares its `VkInstance` and `VkDevice` directly with the Vulkan 1.4 compute engine—featuring four instrument modes (**F1 ISA & Die Inspector**, **F2 Performance Charts / Empirical Roofline / Scorecard**, **F3 RT Parity Viewport** with zero-disk-roundtrip GPU VRAM previews and live captures, and **F4 Optimization Showcase** comparing Naive, Legacy, and Modern Vulkan 1.4 Mesh/Task + Hi-Z + DGC ExecutionSet pipelines), real-time cross-platform telemetry charts, dynamic Ctrl+Scroll DPI zoom without `vkDeviceWaitIdle` stalls, and unified v2.0 JSON comparison:
 
 ![GPUBench Workstation Profiler GUI](docs/images/gpubench_gui.png)
 *Fig: GPUBench Workstation Profiler GUI showing real-time hardware telemetry HUD, backend selection, Empirical Roofline & RT viewport tabs, and benchmark suite configuration.*
@@ -141,9 +142,9 @@ GPUBench evaluates how different GPU hardware architectures handle these workloa
 Reference measurements below were recorded at **4K UHD (3840x2160, ~8.29M primary rays)** on an **AMD Radeon AI PRO R9700** (RDNA 4 / gfx1201):
 - **Showroom Studio (`-s showroom`)**: $108,936$ triangles featuring the Khronos ToyCar glTF asset with clearcoat, metallic trim, and fabric pedestal. Device-Generated Commands (DGC) achieve **101.3 FPS** vs. Megakernel **57.6 FPS** (**1.76x speedup**).
 - **Complex Indoor Atrium (`-s indoor`)**: $426,064$ triangles featuring a clean-room Renaissance Colonnade Atrium glTF (`assets/models/sponza.glb`) with 25 PBR materials, open-air courtyard skylight, and two-story colonnade arcades. Device-Generated Commands (DGC) achieve **68.0 FPS** vs. Megakernel **30.5 FPS** (**2.23x speedup**).
-- **Open-World Outdoor Landscape (`-s outdoor`)**: $57,216$ triangles spanning $>2000\text{m}$ alpine terrain, lake, conifer foliage, and Rayleigh-Mie atmospheric scattering. Device-Generated Commands (DGC) achieve **420.0 FPS** vs. Megakernel **185.8 FPS** (**2.26x speedup**).
+- **Open-World Outdoor Landscape (`-s outdoor`)**: $46,016$ triangles spanning $>2000\text{m}$ alpine terrain, lake, conifer foliage, and Rayleigh-Mie atmospheric scattering. Device-Generated Commands (DGC) achieve **420.0 FPS** vs. Megakernel **185.8 FPS** (**2.26x speedup**).
 - **Open-World Forest (`-s forest`)**: $1,051,696$ triangles featuring high-density 256×256 terrain, river bathymetry, 530 trees (350 pines, 180 birches), and 8 nature PBR shaders. Device-Generated Commands (DGC) achieve **55.0 FPS** vs. Megakernel **27.0 FPS** (**2.04x speedup**).
-- **LDR & HDR Analytical Parity (`--verify-parity`)**: Compares both tone-mapped 8-bit LDR framebuffers and linear HDR FP32 outputs between Megakernel and DGC (PSNR, RMSE, max absolute delta, and discrepant pixel counts across 8,294,400 pixels at 4K UHD; fails non-zero if PSNR < 45 dB or discrepancy > 0.01%).
+- **LDR & HDR Analytical Parity (`--verify-parity`)**: Computes both 8-bit LDR and linear FP32 HDR metrics (PSNR, RMSE, max absolute/relative delta, and discrepant pixel counts across 8,294,400 pixels at 4K UHD) for 1 SPP Path Tracing, 16 SPP Path Tracing, and 128-Light Multi-Light, and gates pass/fail on 8-bit LDR PSNR >= 45 dB and `>1 LSB` pixel discrepancy <= 0.01%.
 
 ---
 
@@ -230,8 +231,8 @@ gpubench -d 0 -b dualissue
 # Select benchmark scene morphology: showroom, indoor, outdoor, forest, or all
 gpubench -d 0 -b rayscheduling -s indoor -r 4k --verify-parity
 
-# Run specific config (e.g. Config 9: Full Frame Megakernel, Config 11: Full Frame DGC, Config 25: Single-Pass Queue Compaction)
-gpubench -d 0 -b rayscheduling -s forest -c 11 --profile-snapshot
+# Run specific config (e.g. Config 4: Path Tracing (1 SPP) Megakernel, Config 5: Path Tracing (1 SPP) DGC, Config 20: Queue Compaction - 16B Wave Ballot Bins)
+gpubench -d 0 -b rayscheduling -s forest -c 5 --profile-snapshot
 ```
 
 ### Hardware ISA Disassembly & Profiling
@@ -246,8 +247,8 @@ gpubench --dump-isa dualissue --full-isa
 gpubench --dump-isa fp16 -k rocm
 
 # Capture a single-frame profiling snapshot or RRA ray tracing trace
-gpubench -d 0 -b rayscheduling -s indoor -c 11 --profile-snapshot
-gpubench -d 0 -b rayscheduling -s indoor -c 11 --rra
+gpubench -d 0 -b rayscheduling -s indoor -c 5 --profile-snapshot
+gpubench -d 0 -b rayscheduling -s indoor -c 5 --rra
 ```
 
 ## Documentation

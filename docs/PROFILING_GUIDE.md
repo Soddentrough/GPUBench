@@ -72,7 +72,7 @@ For deep timeline and BVH visualization, external tools from the AMD Radeon Deve
 | `--dump-isa <target>` | Disassembles shader/kernel hardware ISA, instruction histograms, and VGPR/SGPR usage without running benchmarks. |
 | `--full-isa` | Prints full unabridged shader ISA disassembly when used with `--dump-isa`. |
 | `-d <index>` | Targets a specific GPU device index (check available devices with `--list-devices`). |
-| `-c <index>` | Runs an isolated benchmark configuration (`0` to `34`). |
+| `-c <index>` | Runs an isolated benchmark configuration (`0` to `20` for `RayScheduling`). |
 | `-s <scene>` | Selects scene: `showroom`, `indoor` (Sponza GLTF), `outdoor`, `forest`. |
 | `--profile-snapshot` | Sets 1 warmup pass and 1 timed submit for clean profiler traces. |
 | `--no-dump` | Bypasses 4K frame dumping and image verification for fast throughput runs. |
@@ -215,20 +215,29 @@ During execution, look for these packets emitted by the GPU Command Processor:
 4. **`c0027600 SET_SH_REG` / `c021ba04 SET_SH_REG_PAIRS`**:
    - Direct hardware shader register writes for pipeline switches and push constant updates.
 
-### 6.3 Command Processor Packet Verification Across All 8 Core DGC Tests
+### 6.3 Command Processor Packet Verification Across Core DGC Tests
 
-| Config Index | Benchmark Test Name | `INDIRECT_BUFFER` Packets | Predicated Dispatches | Register Sets (`SET_SH_REG`) | Memory Barriers (`ACQUIRE`/`REL`) |
-|---|---|---|---|---|---|
-| **Config 2** | Stage: Material Shading (DGC) | 4 | 2 | 10 | 6 / 2 |
-| **Config 5** | Path Tracing (1 SPP) (DGC) | 6 | 4 | 24 | 18 / 2 |
-| **Config 8** | Incoherent Diffuse GI (DGC) | 4 | 2 | 16 | 10 / 2 |
-| **Config 11** | Scene Render: Full Frame (DGC) | 4 | 2 | 18 | 12 / 2 |
-| **Config 18** | Primary Rays (Wavefront - DGC) | 4 | 2 | 18 | 12 / 2 |
-| **Config 21** | Stage: Directional Shadows - Single Light (DGC) | 4 | 2 | 18 | 12 / 2 |
-| **Config 22** | Stage: Directional Shadows - Multi-Light (3 Lights, DGC) | 4 | 2 | 18 | 12 / 2 |
-| **Config 24** | Path Tracing (16 SPP) (DGC) | 96 | 64 | 384 | 288 / 32 |
+Current `RayScheduling` exposes **21 configurations (`0..20`)**:
+- Material Shading: `0` (Megakernel), `1` (Legacy Indirect), `2` (DGC ExecutionSet), `3` (RTP + SER)
+- Path Tracing (N SPP): `4` (Megakernel), `5` (DGC), `6` (RTP + SER)
+- Path Tracing (16 SPP): `7` (Megakernel), `8` (DGC)
+- Primary Rays: `9` (Compute Megakernel), `10` (RTP), `11` (RTP + SER)
+- Incoherent Diffuse GI: `12` (Megakernel), `13` (DGC)
+- Multi-Light (128 Lights): `14` (Megakernel), `15` (DGC Light Binning)
+- Traversal Divergence (Alpha Cutout): `16`
+- Showroom-Only Microbenchmarks: `17` (1D Scanline), `18` (2D Morton 8×4), `19` (Queue Compaction 128B), `20` (Queue Compaction 16B Wave Ballot)
 
-*(Note: Dedicated Hardware Ray Tracing Pipeline primary rays can be profiled via `Config 29` (`Primary Rays (RTP)`) and `Config 30` (`Primary Rays (RTP + SER)`), and 128-light DGC light binning via `Config 34`).*
+Historical `RADV_DEBUG=dumpibs` packet telemetry captured on RDNA 4 (`gfx1201`) across the DGC passes (mapping historical indices to current `0..20` indices where retained):
+
+| Current Config | Historical Snapshot | Benchmark Test Name | `INDIRECT_BUFFER` Packets | Predicated Dispatches | Register Sets (`SET_SH_REG`) | Memory Barriers (`ACQUIRE`/`REL`) |
+|---|---|---|---|---|---|---|
+| **Config 2** | *(Config 2)* | Stage: Material Shading (DGC ExecutionSet) | 4 | 2 | 10 | 6 / 2 |
+| **Config 5** | *(Config 5)* | Path Tracing (N SPP) (DGC) | 6 | 4 | 24 | 18 / 2 |
+| **Config 13** | *(Config 8)* | Incoherent Diffuse GI (DGC) | 4 | 2 | 16 | 10 / 2 |
+| **Config 8** | *(Config 24)* | Path Tracing (16 SPP) (DGC) | 96 | 64 | 384 | 288 / 32 |
+| *(consolidated)* | *(Config 11/18/21/22)* | Earlier Full Frame / Primary DGC / Directional Shadows | 4 | 2 | 18 | 12 / 2 |
+
+*(Note: Dedicated Hardware Ray Tracing Pipeline primary rays can be profiled via `Config 10` (`Primary Rays (RTP)`) and `Config 11` (`Primary Rays (RTP + SER)`), and 128-light DGC light binning via `Config 15`.)*
 
 ---
 
@@ -266,18 +275,17 @@ RADV_PERFTEST=rtwave64 ./build/gpubench --benchmark rayscheduling --scene indoor
 ## 8. Layer 5: End-to-End Performance Benchmarking & Parity Testing
 
 ### 8.1 Performance Results (GPU 1: AMD Radeon AI PRO R9700)
-Tested across all 8 configurations against baseline monolithic megakernels at 4K resolution (3840x2160, 8.29M primary rays) in the Sponza Atrium scene:
+Reference snapshot across earlier 35-config baseline pairs at 4K resolution (3840x2160, 8.29M primary rays) in the Sponza Atrium scene, mapped to current `0..20` config indices where applicable:
 
-| Benchmark Test | Megakernel Config | DGC Config | Megakernel Throughput | DGC Throughput | Measured Speedup | Parity Match |
+| Benchmark Test | Current MK / DGC Configs | Historical Config Pair | Megakernel Throughput | DGC Throughput | Measured Speedup | Parity Match |
 |---|---|---|---|---|---|---|
-| **Material Shading** (Pure Shading Micro-kernel) | Config 0 | Config 2 | 232.50 MHits/s | **2,405.22 MHits/s** | **10.35x** | 100.00% (PSNR 120 dB) |
-| **Full Scene Path Tracing** (1 SPP, 2 Bounces) | Config 3 | Config 5 | 116.81 MRays/s | **1,348.01 MRays/s** | **11.54x** | 100.00% (PSNR 120 dB) |
-| **Incoherent Ray Tracing** (Directional Binning) | Config 6 | Config 8 | 203.53 MRays/s | **1,807.70 MRays/s** | **8.88x** | 100.00% (PSNR 120 dB) |
-| **Total Scene Render** (Material Sorting) | Config 9 | Config 11 | 101.90 MRays/s | **306.51 MRays/s** | **3.01x** | 100.00% (PSNR 120 dB) |
-| **Primary Rays** (Scene Ray Tracing PBR; RTP is Config 29) | Config 17 | Config 18 | 113.47 MRays/s | **308.89 MRays/s** | **2.72x** | 100.00% (PSNR 120 dB) |
-| **Directional Shadows** (Single Light - 1 Light, DGC) | Config 19 | Config 21 | 455.28 MRays/s | **2,257.62 MRays/s** | **4.96x** | 100.00% (PSNR 120 dB) |
-| **Directional Shadows** (Multi-Light - 3 Lights, DGC) | Config 19 | Config 22 | 310.26 MRays/s | **2,331.30 MRays/s** | **7.51x** | 100.00% (PSNR 120 dB) |
-| **Full Scene Path Tracing** (16 SPP Multi-Bounce) | Config 23 | Config 24 | 13.41 MRays/s | **101.24 MRays/s** | **7.55x** | 100.00% (PSNR 120 dB) |
+| **Material Shading** (Pure Shading Micro-kernel) | `0` vs `2` | Config 0 vs 2 | 232.50 MHits/s | **2,405.22 MHits/s** | **10.35x** | 100.00% (PSNR 120 dB) |
+| **Full Scene Path Tracing** (1 SPP) | `4` vs `5` | Config 3 vs 5 | 116.81 MRays/s | **1,348.01 MRays/s** | **11.54x** | 100.00% (PSNR 120 dB) |
+| **Incoherent Ray Tracing** (Diffuse GI) | `12` vs `13` | Config 6 vs 8 | 203.53 MRays/s | **1,807.70 MRays/s** | **8.88x** | 100.00% (PSNR 120 dB) |
+| **Full Scene Path Tracing** (16 SPP Multi-Bounce) | `7` vs `8` | Config 23 vs 24 | 13.41 MRays/s | **101.24 MRays/s** | **7.55x** | 100.00% (PSNR 120 dB) |
+| **Total Scene Render** *(historical standalone)* | — | Config 9 vs 11 | 101.90 MRays/s | **306.51 MRays/s** | **3.01x** | 100.00% (PSNR 120 dB) |
+| **Primary Rays** *(historical DGC)* | (`9` MK vs `10` RTP) | Config 17 vs 18 | 113.47 MRays/s | **308.89 MRays/s** | **2.72x** | 100.00% (PSNR 120 dB) |
+| **Directional Shadows** *(historical 1/3-light)* | (`14` vs `15` 128-light) | Config 19 vs 21/22 | 455.28 / 310.26 MRays/s | **2,257.62 / 2,331.30 MRays/s** | **4.96x / 7.51x** | 100.00% (PSNR 120 dB) |
 
 ### 8.2 Visual & Analytical Parity Verification
 When `--dump-renders` is enabled, GPUBench compares the rendered 4K framebuffer outputs pixel-by-pixel between the Megakernel and Device-Generated Commands (DGC):
@@ -322,11 +330,12 @@ RADV_DEBUG=dumpibs ./build/gpubench \
     --profile-snapshot 2>&1 | grep -E "INDIRECT_BUFFER|DISPATCH_DIRECT|SET_PREDICATION"
 ```
 
-### Recipe 4: Python Script to Benchmark All 8 DGC vs Baseline Pairs
+### Recipe 4: Python Script to Benchmark All Current DGC vs Baseline Pairs
 ```python
 import subprocess, re
 
-configs = [(2, 0), (5, 3), (8, 6), (11, 9), (18, 17), (21, 19), (22, 19), (24, 23)]
+# (DGC, Megakernel): Material Shading, Path Tracing 1 SPP, Path Tracing 16 SPP, Incoherent GI, Multi-Light 128
+configs = [(2, 0), (5, 4), (8, 7), (13, 12), (15, 14)]
 
 for dgc, base in configs:
     for cfg in [base, dgc]:

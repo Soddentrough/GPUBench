@@ -46,14 +46,17 @@ void Fp64Bench::Run(uint32_t config_idx) {
 }
 
 void Fp64Bench::Teardown() {
-  if (kernel) {
-    context->releaseKernel(kernel);
-    kernel = nullptr;
+  if (context) {
+    if (kernel) {
+      context->releaseKernel(kernel);
+    }
+    if (buffer) {
+      context->releaseBuffer(buffer);
+    }
+    context = nullptr;
   }
-  if (buffer) {
-    context->releaseBuffer(buffer);
-    buffer = nullptr;
-  }
+  kernel = nullptr;
+  buffer = nullptr;
 }
 
 BenchmarkResult Fp64Bench::GetResult(uint32_t config_idx) const {

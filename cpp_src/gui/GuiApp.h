@@ -43,18 +43,18 @@ struct SelectableDevice {
     bool selected{false};
 };
 
-// Visualization descriptor attached to benchmarks that operate on graphics/compute
-// pipeline data (BVH, scenes, materials, ray scheduling, OMM, indirect dispatch, etc.).
-// Tier 1: static pre-baked 400x225 thumbnail (assetPath, may contain "{scene}").
-// Tier 2: procedural vector schematic drawn via ImDrawList (diagramId).
+// Visualization descriptor attached to benchmarks across graphics, ray tracing,
+// compute, memory, scheduling, and system domains.
+// Three-tier fallback chain:
+//   Tier 1: live GPU VRAM / post-run capture (assetPath, may contain "{scene}").
+//   Tier 2: shipped 400x225 PNG thumbnail (fallbackAssetPath).
+//   Tier 3: procedural ImDrawList vector schematic (diagramId).
 struct BenchmarkVisualization {
     std::string assetPath;           // e.g. "renders/render_{scene}_stage1_bvh.png" or "assets/thumbnails/..."
     std::string fallbackAssetPath;   // Optional shipped PNG fallback when live capture does not exist
-    std::string diagramId;           // e.g. "cone_divergence", "bvh_raw_traversal"
+    std::string diagramId;           // e.g. "cone_divergence", "bvh_raw_traversal", "cache_hierarchy"
     std::string caption;             // One-line explanation shown under the canvas
     float aspectRatio{16.0f / 9.0f}; // Canvas aspect (thumbnails are 16:9)
-    int linkedViewportMode{-1};      // -1: none | 0: Scenes & Parity | 1: Pipeline Passes | 2: PBR Materials | 3: Geometry & BVH
-    int linkedViewportSubIndex{0};   // Pass / material / geometry index within that mode
 
     bool hasVisualization() const { return !assetPath.empty() || !fallbackAssetPath.empty() || !diagramId.empty(); }
 };
@@ -370,7 +370,7 @@ private:
     size_t m_prevTotalSelectedItems{(size_t)-1};
 
     // Ray Tracing Viewport Configuration & State
-    int m_rtViewportMode{0};    // 0: Scenes & Parity, 1: Pipeline Passes, 2: PBR Materials, 3: Geometry & BVH
+    int m_rtViewportMode{0};    // 0: Split-Wipe Parity, 1: 7-Stage Pipeline, 2: Path Tracing & GI, 3: BVH & Geometry
     int m_rtSceneIndex{0};      // 0: Showroom Studio, 1: Indoor Atrium, 2: Open-World Forest, 3: Outdoor Landscape
     int m_rtParityViewMode{0};  // 0: DGC Render, 1: Megakernel Render, 2: Side-by-Side Parity, 3: Path Tracing (1 vs 16 SPP), 4: 128-Light Direct
     int m_rtPassIndex{0};       // 0: BVH Heatmap, 1: G-Buffer Normals, 2: Shadows, 3: RTAO, 4: Direct PBR, 5: Indirect GI, 6: Final Render

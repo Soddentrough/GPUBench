@@ -1,6 +1,12 @@
 #include "test_harness.h"
 
+#include "benchmarks/DualIssueBench.h"
+#include "benchmarks/Fp32Bench.h"
+#include "benchmarks/Fp64Bench.h"
 #include "benchmarks/IBenchmark.h"
+#include "benchmarks/Int4Bench.h"
+#include "benchmarks/Int8Bench.h"
+#include "benchmarks/OutdoorLandscapeScene.h"
 #include "core/BenchmarkRunner.h"
 #include "core/RunnerAPI.h"
 #include "scene/GltfScene.h"
@@ -257,4 +263,31 @@ TEST_CASE(RunnerAndUtils, BackendAwareCatalogExplanations) {
       }
     }
   }
+}
+
+TEST_CASE(RunnerAndUtils, TeardownWithoutSetupIsSafe) {
+  Int4Bench int4;
+  DualIssueBench dualIssue;
+  Fp32Bench fp32;
+  Fp64Bench fp64;
+  Int8Bench int8;
+
+  int4.Teardown();
+  dualIssue.Teardown();
+  fp32.Teardown();
+  fp64.Teardown();
+  int8.Teardown();
+
+  // Repeated Teardown() calls must also remain safe
+  int4.Teardown();
+  dualIssue.Teardown();
+  fp32.Teardown();
+  fp64.Teardown();
+  int8.Teardown();
+}
+
+TEST_CASE(RunnerAndUtils, OutdoorLandscapeMeshTriangleCount) {
+  const auto vertices = OutdoorLandscapeScene::buildOutdoorLandscapeMesh();
+  ASSERT_EQ(vertices.size(), static_cast<size_t>(46016u) * 9u);
+  ASSERT_EQ(OutdoorLandscapeScene::PRIM_TREES_END, 46016u);
 }

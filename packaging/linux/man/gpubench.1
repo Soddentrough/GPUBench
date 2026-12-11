@@ -1,4 +1,4 @@
-.TH GPUBENCH 1 "November 2026" "GPUBench 1.0.0" "User Commands"
+.TH GPUBENCH 1 "December 2026" "GPUBench 1.0.0" "User Commands"
 .SH NAME
 gpubench \- Modern cross-backend GPU compute and hardware ray tracing benchmark
 .SH SYNOPSIS
@@ -6,7 +6,7 @@ gpubench \- Modern cross-backend GPU compute and hardware ray tracing benchmark
 [\fIOPTIONS\fR]
 .SH DESCRIPTION
 .B GPUBench
-is a high-performance GPU compute and ray tracing benchmarking utility built on Vulkan 1.4 (with optional AMD ROCm/HIP and OpenCL backends when enabled at configure time via \fB\-DGPUBENCH_ENABLE_ROCM=ON\fR / \fB\-DGPUBENCH_ENABLE_OPENCL=ON\fR). It evaluates raw compute capabilities (FP64, FP32, DualIssue, LDS, Indirect, FP16, BF16, FP8, FP6, FP4, INT8, INT4, 2:4 Structured Sparsity, Cooperative Vector), VRAM, cache, and PCIe/ReBAR/P2P interconnect bandwidth/latency, Async Compute & Copy Engine concurrency, hardware-accelerated BVH traversal (including Opacity Micromaps), dynamic wavefront ray scheduling via Device-Generated Commands (DGC) and SER, and Empirical Roofline modeling.
+is a high-performance GPU compute and ray tracing benchmarking utility built on Vulkan 1.4 (with AMD ROCm/HIP enabled by default via \fB\-DGPUBENCH_ENABLE_ROCM=ON\fR using dynamic \fBdlopen\fR loading with zero hard runtime link dependency, and optional OpenCL 3.0 via \fB\-DGPUBENCH_ENABLE_OPENCL=ON\fR). It evaluates raw compute capabilities (FP64, FP32, DualIssue, LDS, Indirect, FP16, BF16, FP8, FP6, FP4, INT8, INT4, 2:4 Structured Sparsity, Cooperative Vector), VRAM, cache, and PCIe/ReBAR/P2P interconnect bandwidth/latency, Async Compute & Copy Engine concurrency, hardware-accelerated BVH traversal (including Opacity Micromaps), dynamic wavefront ray scheduling via Device-Generated Commands (DGC) and SER, and Empirical Roofline modeling.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -49,7 +49,7 @@ Ray tracing scenario: showroom, indoor, outdoor, forest, all (default: all).
 Resolution preset: auto (scales dynamically by GPU VRAM capacity: 720p < 6 GB, 1080p < 10 GB, 1440p < 16 GB, 4K >= 16 GB), 720p, 1080p, 1440p, 4k, 8k, 1024x1024, or custom WxH (default: 4k).
 .TP
 \fB\-\-bounces\fR \fIBOUNCES\fR
-Number of light bounces for multi-bounce path tracing (1..8, default: 2).
+Number of light bounces for multi-bounce path tracing (2..8, default: 5).
 .TP
 \fB\-\-spp\fR \fISPP\fR
 Number of samples per pixel for path tracing accumulation (1..256, default: 1).
@@ -108,8 +108,8 @@ Enable Vulkan validation layers and detailed debug logging output.
 \fB\-o\fR, \fB\-\-output\fR, \fB\-\-output\-json\fR [\fIFILE\fR]
 Write benchmark results to a unified v2.0 JSON report file (compatible with both \fBgpubench \-\-import\fR/\fB\-\-compare\fR and \fBgpubench-gui\fR). Defaults to \fIgpubench_<hostname>_<timestamp>.json\fR; specify \fB\-\fR to direct pure JSON to standard output.
 .TP
-\fB\-\-json\fR
-Output pure JSON report directly to standard output (equivalent to \fB\-o \-\fR).
+\fB\-\-json\fR [\fIFILE\fR]
+Output pure JSON report directly to standard output (when \fIFILE\fR is omitted) or write to \fIFILE\fR.
 .TP
 \fB\-i\fR, \fB\-\-import\fR, \fB\-\-input\fR \fIFILE\fR...
 Load and display results from one or more unified v2.0 or v1.x benchmark JSON report files.

@@ -208,20 +208,21 @@ void DualIssueBench::Run(uint32_t config_idx) {
 
 void DualIssueBench::Teardown() {
   for (auto &k : kernels) {
-    if (k) {
+    if (k && context) {
       context->releaseKernel(k);
-      k = nullptr;
     }
+    k = nullptr;
   }
   kernels.clear();
   for (auto &b : buffers) {
-    if (b) {
+    if (b && context) {
       context->releaseBuffer(b);
-      b = nullptr;
     }
+    b = nullptr;
   }
   buffers.clear();
   buffer = nullptr;
+  context = nullptr;
 }
 
 BenchmarkResult DualIssueBench::GetResult(uint32_t config_idx) const {

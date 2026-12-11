@@ -172,7 +172,7 @@ inline std::vector<float> buildOutdoorLandscapeMesh() {
   // 2. Water Surface (32768 .. 34815)
   appendWaterPlane(vertices);
 
-  // 3. Foliage Trees (34816 .. 57215)
+  // 3. Foliage Trees (34816 .. 46015)
   appendFoliageCanopy(vertices);
 
   return vertices;

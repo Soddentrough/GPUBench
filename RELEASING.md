@@ -20,7 +20,7 @@ Windows, macOS, and Linux binaries are handled by the GitHub Actions workflow in
   - macOS: `GPUBench-*-Darwin.dmg` and `GPUBench-*-Darwin.tar.gz`
   - Linux: `GPUBench-*-Linux.deb`, `GPUBench-*-Linux.rpm`, and `GPUBench-*-Linux.tar.gz`
 - **Workflow**:
-  1. Commit changes and update the `BUILD_NUMBER` in `CMakeLists.txt`.
+  1. Commit changes and update the `BUILD_NUMBER` in `CMakeLists.txt` (used for `CPACK_RPM_PACKAGE_RELEASE` and `CPACK_DEBIAN_PACKAGE_RELEASE`).
   2. Tag the commit (e.g., `git tag v1.0.0`).
   3. Push the tag to remote (`git push origin v1.0.0`).
   4. The GitHub Actions runner will automatically build, package, and publish the Windows, macOS, and Linux binaries to the release page.
@@ -29,11 +29,11 @@ Windows, macOS, and Linux binaries are handled by the GitHub Actions workflow in
 
 ## 2. Linux Releases (Built in CI)
 
-Linux packages (DEB, RPM, Tarball) are now built automatically in CI by the `build-linux` job in `.github/workflows/release.yml` and uploaded to the release page alongside the Windows/macOS assets. No local packaging is required for a normal release.
+Linux packages (DEB, RPM, Tarball) are built automatically in CI by the `build-linux` job in `.github/workflows/release.yml` (with `-DGPUBENCH_ENABLE_ROCM=OFF -DGPUBENCH_ENABLE_OPENCL=OFF` for lean Vulkan-first portable release packages) and uploaded to the release page alongside the Windows/macOS assets. No local packaging is required for a normal release.
 
 ### Manual Fallback: Build and Package Locally
 
-If the CI Linux job is unavailable, packages can still be built on a local Linux machine (which needs the Vulkan SDK, OpenCL development libraries, `glslc`, and `rpmbuild` installed).
+If the CI Linux job is unavailable, packages can still be built on a local Linux machine (which needs CMake 3.28+, Vulkan SDK 1.4+ with `glslc`/`slangc`/`spirv-as`, and `rpmbuild` installed; ROCm/HIP is auto-detected when present, while OpenCL remains optional and disabled by default).
 
 ### Step 1: Build and Package Locally
 Run the compile and packaging steps inside the local `build/` directory.

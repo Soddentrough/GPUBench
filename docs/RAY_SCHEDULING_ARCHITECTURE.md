@@ -43,7 +43,7 @@ To evaluate how geometric complexity, mesh density, occlusion, and material dist
 - **Primary Use Case**: High geometric occlusion, complex depth complexity, and architectural global illumination.
 
 ### 2.3 Outdoor Landscape (`-s outdoor`)
-- **Geometry**: $57,216$ triangles spanning an expansive $>2,000\text{m}$ mountain terrain, procedural alpine valley, lake plane, and instanced conifer pines.
+- **Geometry**: $46,016$ triangles spanning an expansive $>2,000\text{m}$ mountain terrain, procedural alpine valley, lake plane, and 100 instanced conifer pines.
 - **Optical Confinement**: High sky escape ($>60\%$ of secondary rays escape into the sky dome).
 - **Lighting & Atmosphere**: Directional solar illumination, hard ray-traced sun shadows, and algebraic Rayleigh-Mie aerial perspective haze.
 - **Primary Use Case**: Expansive open world with long ray distances, heavy sky miss rates, and directional shadow evaluation.
@@ -73,7 +73,7 @@ Benchmarks and shader diagnostics were evaluated on the **AMD Radeon AI PRO R970
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Showroom Studio** | 108,936 | 57.6 FPS (17.37 ms) | **101.3 FPS (9.87 ms)** | **1.76x** | 8,294,400 / 8,294,400 (100%) | 120.0 dB |
 | **Indoor Atrium** | 426,064 | 30.5 FPS (32.77 ms) | **68.0 FPS (14.70 ms)** | **2.23x** | 8,294,400 / 8,294,400 (100%) | 120.0 dB |
-| **Outdoor Landscape** | 57,216 | 185.8 FPS (5.38 ms) | **420.0 FPS (2.38 ms)** | **2.26x** | 8,294,400 / 8,294,400 (100%) | 120.0 dB |
+| **Outdoor Landscape** | 46,016 | 185.8 FPS (5.38 ms) | **420.0 FPS (2.38 ms)** | **2.26x** | 8,294,400 / 8,294,400 (100%) | 120.0 dB |
 | **Open-World Forest** | 1,051,696 | 27.0 FPS (37.00 ms) | **55.0 FPS (18.18 ms)** | **2.04x** | 8,294,400 / 8,294,400 (100%) | 120.0 dB |
 
 Across all scenarios, Device-Generated Commands (DGC) reduces frame render times by **43% to 56%**, doubling interactive framerates while preserving identical image output.
@@ -125,8 +125,8 @@ During benchmark passes, external GPU monitoring tools (such as desktop widgets 
 
 ### 4.2 Root Cause Analysis
 
-#### 1. Duty Cycle & Benchmark Duration (`target_duration_ms = 250.0`)
-- Each benchmark configuration executes for **only 250 ms** of active compute, surrounded by warmup runs, CPU pipeline synchronization (`context->waitIdle()`), result collection, and tone-mapping/file export.
+#### 1. Duty Cycle & Benchmark Duration (`target_warmup_ms = 250.0`, `target_measurement_ms = 500.0`)
+- Each benchmark configuration executes for a short burst (`500 ms` steady-state measurement window in current builds; `250 ms` in the historical telemetry capture below), surrounded by warmup runs, CPU pipeline synchronization (`context->waitIdle()`), result collection, and tone-mapping/file export.
 - External monitoring tools sample at **500 ms to 1000 ms intervals**.
 - When a 1-second sampling window captures 250 ms of active 100% compute followed by 750 ms of host synchronization, the time-averaged rolling metric reads **~50–80% GPU utilization**, despite the GPU being fully active during the compute window.
 - In our high-frequency 20 Hz telemetry across the full 4-scene run:
@@ -145,7 +145,7 @@ During benchmark passes, external GPU monitoring tools (such as desktop widgets 
 ## 5. Analytical Parity & Ground-Truth Verification
 
 ### 5.1 Analytical LDR & HDR Visual Parity (3840×2160)
-To guarantee mathematical correctness between the monolithic megakernel and decoupled Device-Generated Commands (DGC), rendered outputs are verified pixel-by-pixel across both **8-bit LDR framebuffers** and **linear FP32 HDR buffers** (`--verify-parity` checks PSNR, RMSE, max absolute delta, and discrepant pixel counts). Reference 8-bit LDR captures at 4K UHD showed:
+To guarantee mathematical correctness between the monolithic megakernel and decoupled Device-Generated Commands (DGC), `--verify-parity` / `--dump-renders` computes both **8-bit LDR** and **linear FP32 HDR** metrics across 1 SPP Path Tracing, 16 SPP Path Tracing, and 128-Light Multi-Light, and gates pass/fail on 8-bit LDR PSNR (>= 45 dB) and `>1 LSB` pixel discrepancy (<= 0.01%). Reference 8-bit LDR captures at 4K UHD showed:
 
 ```
 ================================================================================
@@ -185,22 +185,23 @@ gpubench -d 1 -b rayscheduling -s forest
 # Dump 4K UHD PNG/PPM frames, difference heatmaps, and 4-scenario comparative grid
 gpubench -d 0 -b rayscheduling -s all --dump-renders
 
-# Run a specific benchmark configuration (e.g. Config 0: Primary + Shading Megakernel, Config 1: Primary + Shading DGC, Config 17: Primary Rays RTP, Config 21: Full Pipeline 4K UHD Megakernel, Config 22: Full Pipeline 4K UHD DGC)
+# Run a specific benchmark configuration (e.g. Config 0: Material Shading MK, Config 2: Material Shading DGC ExecutionSet, Config 4: Path Tracing MK, Config 5: Path Tracing DGC, Config 10: Primary Rays RTP, Config 15: Multi-Light 128 DGC)
 gpubench -d 0 -b rayscheduling -s forest -c 0
-gpubench -d 0 -b rayscheduling -s forest -c 1
-gpubench -d 0 -b rayscheduling -s forest -c 17
-gpubench -d 0 -b rayscheduling -s forest -c 21
-gpubench -d 0 -b rayscheduling -s forest -c 22
+gpubench -d 0 -b rayscheduling -s forest -c 2
+gpubench -d 0 -b rayscheduling -s forest -c 4
+gpubench -d 0 -b rayscheduling -s forest -c 5
+gpubench -d 0 -b rayscheduling -s forest -c 10
+gpubench -d 0 -b rayscheduling -s forest -c 15
 
 # Run in profiling snapshot mode (single submit for clean RGP trace capture)
-gpubench -d 0 -b rayscheduling -s forest -c 22 --profile-snapshot
+gpubench -d 0 -b rayscheduling -s forest -c 5 --profile-snapshot
 ```
 
 ### 6.2 Inspecting Shader Occupancy & Compiler Statistics
 
 To inspect ACO compiler machine code statistics, VGPR allocation, and SIMD wave occupancy:
 ```bash
-RADV_DEBUG=shaderstats gpubench -d 1 -b rayscheduling -s showroom -c 22 --profile-snapshot --no-dump
+RADV_DEBUG=shaderstats gpubench -d 1 -b rayscheduling -s showroom -c 5 --profile-snapshot --no-dump
 ```
 
 ### 6.3 Querying Real-Time Hardware Telemetry

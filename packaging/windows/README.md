@@ -16,7 +16,8 @@ GPUBench can be packaged for Windows in two formats:
 - CMake 3.28 or later
 - Required compute backend SDK:
   - **Vulkan SDK 1.4+** (provides `glslc.exe`, `slangc.exe`, `spirv-as.exe`, headers & loader): https://vulkan.lunarg.com/
-  - **Optional backends**: OpenCL SDK (`-DGPUBENCH_ENABLE_OPENCL=ON`) or AMD HIP SDK (`-DGPUBENCH_ENABLE_ROCM=ON`)
+  - **ROCm/HIP (Default ON)**: AMD HIP SDK (`GPUBENCH_ENABLE_ROCM=ON`, auto-detects SDK and falls back cleanly if absent)
+  - **Optional OpenCL**: OpenCL SDK (`-DGPUBENCH_ENABLE_OPENCL=ON`, disabled by default)
 
 ### For Creating Installers (Optional)
 - **NSIS** (Nullsoft Scriptable Install System): https://nsis.sourceforge.io/
@@ -76,11 +77,13 @@ Both package types include:
 
 ```
 GPUBench/
+├── RunAllBenchmarks.bat       # Convenience batch runner for full CLI suite
 ├── bin/
 │   ├── gpubench.exe           # CLI benchmark executable
 │   ├── gpubench-gui.exe       # Workstation Profiler GUI executable
-│   └── *.dll                  # Runtime dependencies (if any)
+│   └── *.dll                  # Runtime dependencies (e.g. SDL3.dll)
 └── share/gpubench/
+    ├── icon.ico               # Application icon
     ├── assets/thumbnails/     # Pre-rendered GUI tooltip thumbnails (*.png)
     ├── models/                # Canonical glTF 3D scenes (sponza.glb, toycar.glb)
     └── kernels/

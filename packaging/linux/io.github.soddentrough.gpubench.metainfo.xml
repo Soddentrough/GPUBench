@@ -11,10 +11,11 @@
     </p>
     <p>Features include:</p>
     <ul>
-      <li>Comprehensive floating-point throughput testing (FP64, FP32, FP16, BF16, FP8, FP4, INT8, INT4).</li>
-      <li>VRAM bandwidth streaming and multi-level cache latency profiling.</li>
-      <li>Hardware ray tracing traversal, acceleration structure builds/refits, and wavefront scheduling.</li>
-      <li>Live hardware telemetry including GPU clocks, temperature, power draw, and VRAM utilization.</li>
+      <li>Comprehensive arithmetic &amp; tensor throughput testing (FP64, FP32, Dual-Issue, FP16, BF16, FP8, FP6, FP4, INT8, INT4, 2:4 Structured Sparsity, Cooperative Vector).</li>
+      <li>VRAM bandwidth streaming, multi-level cache latency profiling, and PCIe/ReBAR/P2P interconnect measurement.</li>
+      <li>Hardware ray tracing traversal, Opacity Micromaps, acceleration structure builds/refits, and DGC/SER wavefront scheduling.</li>
+      <li>Async Compute &amp; Copy Engine concurrency, Pixel Fill Rate, Empirical Roofline modeling, and the interactive F4 Optimization Showcase (Mesh/Task shaders, Hi-Z culling, Visibility Buffer &amp; DGC).</li>
+      <li>Live cross-platform hardware telemetry including GPU clocks, temperature, power draw, and VRAM utilization.</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.soddentrough.gpubench.desktop</launchable>
@@ -28,7 +29,7 @@
     <binary>gpubench</binary>
   </provides>
   <releases>
-    <release version="1.0.0" date="2026-09-20">
+    <release version="1.0.0" date="2026-12-11">
       <description>
         <p>Modern rich CLI terminal interface with Unicode box cards, non-overlapping subcategory groupings, hardware ray tracing and compute benchmark suite, and desktop GUI.</p>
       </description>

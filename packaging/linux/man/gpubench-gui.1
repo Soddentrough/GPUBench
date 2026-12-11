@@ -1,4 +1,4 @@
-.TH GPUBENCH-GUI 1 "November 2026" "GPUBench 1.0.0" "User Commands"
+.TH GPUBENCH-GUI 1 "December 2026" "GPUBench 1.0.0" "User Commands"
 .SH NAME
 gpubench-gui \- Graphical interface for GPU compute and hardware ray tracing benchmarking
 .SH SYNOPSIS
@@ -6,7 +6,7 @@ gpubench-gui \- Graphical interface for GPU compute and hardware ray tracing ben
 [\fIOPTIONS\fR] [\fIsession_file\fR]
 .SH DESCRIPTION
 .B GPUBench GUI
-is the graphical workstation profiler for GPUBench, built on a shared Vulkan 1.4 device, Dear ImGui 1.93.0 dynamic font baking, and ImPlot v1.1. It features live cross-platform hardware telemetry graphs (GPU clock, temperature, power, VRAM, activity with explicit N/A reporting for unexposed sensors), configurable test suites, zero-disk-roundtrip GPU VRAM ray tracing viewport inspection with split/diff/heatmap views, interactive Empirical Roofline log-log charts, and unified v2.0 JSON session import/comparison/export.
+is the graphical workstation profiler for GPUBench, built on a shared Vulkan 1.4 device, Dear ImGui 1.93.0 dynamic font baking, and ImPlot v1.1. It provides four instrument modes (F1 ISA & Die Inspector, F2 Performance Charts / Empirical Roofline / Scorecard, F3 RT Parity Viewport with live GPU capture and split/diff/heatmap inspection, and F4 Optimization Showcase comparing Naive tessellation vs. Legacy G-Buffer MDI vs. Modern Vulkan 1.4 Task/Mesh shaders, Two-Phase Hi-Z culling, Visibility Buffer, and DGC ExecutionSet), live cross-platform hardware telemetry graphs (with explicit N/A reporting for unexposed sensors), and unified v2.0 JSON session import/comparison/export.
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -21,7 +21,7 @@ Select default compute backend: auto, vulkan, opencl, rocm.
 .BR \-g ", " \-\-group ", " \-\-groups " \fINAMES\fR"
 Benchmark group(s) to enable: compute, memory, scheduling, graphics (combines raster & raytracing), raster, raytracing, system, all.
 .TP
-.BR \-b ", " \-\-benchmark ", " \-\-benchmarks " \fIBENCHMARKS\fR"
+.BR \-b ", " \-\-benchmark ", " \-\-benchmarks ", " \-t ", " \-\-test " \fIBENCHMARKS\fR"
 Specific benchmark(s) to enable (comma-separated). Supported identifiers include: fp32, fp64, dualissue, lds, indirect, fp16, bf16, fp8, fp6, fp4, int8, int4, sparsematrix, coopvector, membw, interconnect, l0_cache, cache_latency_curve, asyncoverlap, pixelfill, rayrawtraversal, rayasbuild, rayintersect, rayanyhit, rayomm, rayprocedural, raypayload, rayscheduling, raydivergence, sysmembw, sysmemlatency, all.
 .TP
 .BR \-d ", " \-\-device " \fIDEVICES\fR"
@@ -40,7 +40,19 @@ Samples per pixel for ray tracing accumulation (1..256, default: 1).
 Override UI DPI scaling factor (e.g., 1.0, 1.25, 1.5, 2.0).
 .TP
 .BR \-\-mode " \fIMODE\fR"
-Initial instrument mode: \fBf1\fR/\fBisa\fR (ISA Workbench), \fBf2\fR/\fBcharts\fR/\fBperf\fR/\fBroofline\fR/\fBscorecard\fR (Performance & Roofline), or \fBf3\fR/\fBrt\fR/\fBviewport\fR (Ray Tracing Viewport).
+Initial instrument mode: \fBf1\fR/\fBisa\fR (ISA Workbench), \fBf2\fR/\fBcharts\fR/\fBperf\fR/\fBroofline\fR/\fBscorecard\fR (Performance & Roofline), \fBf3\fR/\fBrt\fR/\fBviewport\fR (Ray Tracing Viewport), or \fBf4\fR/\fBshowcase\fR (Optimization Showcase).
+.TP
+.BR \-\-showcase\-preset " \fIPRESET\fR"
+Initial F4 Optimization Showcase era preset: \fBnaive\fR, \fBlegacy\fR, or \fBmodern\fR.
+.TP
+.BR \-\-showcase\-overlay " \fIOVERLAY\fR"
+Initial F4 Optimization Showcase diagnostic lens: \fBbeauty\fR, \fBoverdraw\fR, \fBmicrotri\fR, or \fBmeshlets\fR.
+.TP
+.BR \-\-showcase\-freeze
+Start the F4 Optimization Showcase with camera frustum culling frozen (X-Ray culling debug view).
+.TP
+.BR \-\-showcase\-cam " \fIINDEX\fR"
+Initial F4 Optimization Showcase camera preset index (\fB0\fR..\fB3\fR).
 .TP
 .BR \-\-palette " \fIPALETTE\fR"
 Bring-up phosphor UI theme palette: \fBamber\fR, \fBgreen\fR, or \fBpaper\fR.

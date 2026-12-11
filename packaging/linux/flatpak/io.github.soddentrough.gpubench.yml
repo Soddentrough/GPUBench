@@ -1,3 +1,6 @@
+# Note: Offline Flatpak sandbox builds require bundling slangc, glslc, Vulkan 1.4 headers,
+# and SDL3 3.4.x as Flatpak modules (CMake FetchContent for SDL3 requires network access
+# when SDL3 is not pre-installed in /app or the SDK).
 app-id: io.github.soddentrough.gpubench
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'
@@ -24,6 +27,8 @@ modules:
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_PREFIX=/app
+      - -DGPUBENCH_ENABLE_ROCM=OFF
+      - -DGPUBENCH_ENABLE_OPENCL=OFF
     sources:
       - type: dir
         path: ../../..

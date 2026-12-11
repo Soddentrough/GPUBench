@@ -65,10 +65,13 @@ void Int4Bench::Run(uint32_t config_idx) {
 }
 
 void Int4Bench::Teardown() {
-  if (matrixKernel)
-    context->releaseKernel(matrixKernel);
-  if (buffer)
-    context->releaseBuffer(buffer);
+  if (context) {
+    if (matrixKernel)
+      context->releaseKernel(matrixKernel);
+    if (buffer)
+      context->releaseBuffer(buffer);
+    context = nullptr;
+  }
   matrixKernel = nullptr;
   buffer = nullptr;
 }

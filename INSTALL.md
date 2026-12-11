@@ -78,6 +78,10 @@ The installation creates the following structure:
     ├── bash-completion/completions/
     │   ├── gpubench
     │   └── gpubench-gui
+    ├── doc/gpubench/
+    │   ├── LICENSE
+    │   ├── README.md
+    │   └── THIRD_PARTY_NOTICES.md
     ├── fish/vendor_completions.d/
     │   ├── gpubench.fish
     │   └── gpubench-gui.fish
@@ -95,6 +99,8 @@ The installation creates the following structure:
     │   └── gpubench-gui.1
     ├── metainfo/
     │   └── io.github.soddentrough.gpubench.metainfo.xml
+    ├── pixmaps/
+    │   └── gpubench.png
     └── zsh/site-functions/
         ├── _gpubench
         └── _gpubench-gui
@@ -134,10 +140,9 @@ gpubench-gui
 GPUBench (`KernelPath::find()`) searches for kernel files in the following order:
 
 1. **Environment variable** `GPUBENCH_KERNEL_PATH` (if set)
-2. **Relative to executable**: `<exe_dir>/../share/gpubench/kernels` and `<exe_dir>/kernels`
+2. **Relative to executable**: `<exe_dir>/../share/gpubench/kernels`, `<exe_dir>/kernels`, `<exe_dir>/../kernels`, and `<exe_dir>/../../kernels`
 3. **Configured install prefix**: `<CMAKE_INSTALL_PREFIX>/share/gpubench/kernels`
-4. **Standard system prefixes**: `/usr/local/share/gpubench/kernels` and `/usr/share/gpubench/kernels`
-5. **Development fallbacks**: `./kernels` and `../kernels` (relative to working directory)
+4. **Development / working-directory fallbacks**: `./kernels`, `../kernels`, `./share/gpubench/kernels`, and `../share/gpubench/kernels`
 
 ### Using Custom Kernel Path
 
@@ -160,7 +165,7 @@ To uninstall GPUBench:
 **Linux:**
 ```bash
 cd build
-sudo make uninstall
+sudo cmake --build . --target uninstall   # or: sudo make uninstall
 ```
 
 Or manually remove:

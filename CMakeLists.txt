@@ -940,7 +940,12 @@ if(Vulkan_FOUND)
             PATTERN "*.rint"
             PATTERN "*.vert"
             PATTERN "*.frag"
+            PATTERN "*.tesc"
+            PATTERN "*.tese"
+            PATTERN "*.task"
+            PATTERN "*.mesh"
             PATTERN "*.glsl"
+            PATTERN "*.h"
             PATTERN "*.spvasm"
             PATTERN "*.spv")
 endif()
@@ -1007,7 +1012,7 @@ if(UNIX AND NOT APPLE)
 
 endif()
 
-# Cross-platform runtime assets (3D Models, GUI Thumbnails, PBR/Geometry Reference Images, and Profile JSONs)
+# Cross-platform runtime assets (3D Models and GUI Thumbnails)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/models")
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/"
             DESTINATION share/gpubench/models
@@ -1229,6 +1234,29 @@ if(WIN32)
     else()
         set(CPACK_SYSTEM_NAME "win32")
     endif()
+endif()
+
+if(NOT TARGET uninstall)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
+"if(NOT EXISTS \"${CMAKE_CURRENT_BINARY_DIR}/install_manifest.txt\")
+    message(FATAL_ERROR \"Cannot find install manifest: ${CMAKE_CURRENT_BINARY_DIR}/install_manifest.txt\")
+endif()
+
+file(READ \"${CMAKE_CURRENT_BINARY_DIR}/install_manifest.txt\" files)
+string(REGEX REPLACE \"\\n\" \";\" files \"\${files}\")
+foreach(file \${files})
+    message(STATUS \"Uninstalling \$ENV{DESTDIR}\${file}\")
+    if(IS_SYMLINK \"\$ENV{DESTDIR}\${file}\" OR EXISTS \"\$ENV{DESTDIR}\${file}\")
+        file(REMOVE \"\$ENV{DESTDIR}\${file}\")
+    else()
+        message(STATUS \"File \$ENV{DESTDIR}\${file} does not exist.\")
+    endif()
+endforeach()
+")
+    add_custom_target(uninstall
+        COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
+        COMMENT "Removing files listed in install_manifest.txt"
+    )
 endif()
 
 include(CPack)

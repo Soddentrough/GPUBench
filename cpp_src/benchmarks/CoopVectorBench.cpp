@@ -234,6 +234,33 @@ BenchmarkResult CoopVectorBench::GetResult(uint32_t /*config_idx*/) const {
   return {ops, 0.0};
 }
 
+static float fp16ToFloat(uint16_t h) {
+  const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+  const uint32_t exp = (h >> 10) & 0x1Fu;
+  const uint32_t mant = h & 0x03FFu;
+  uint32_t bits = 0u;
+  if (exp == 0u) {
+    if (mant == 0u) {
+      bits = sign;
+    } else {
+      uint32_t m = mant;
+      uint32_t e = 127u - 14u;
+      while ((m & 0x0400u) == 0u) {
+        m <<= 1;
+        --e;
+      }
+      bits = sign | (e << 23) | ((m & 0x03FFu) << 13);
+    }
+  } else if (exp == 0x1Fu) {
+    bits = sign | 0x7F800000u | (mant << 13);
+  } else {
+    bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
+  }
+  float f = 0.0f;
+  std::memcpy(&f, &bits, sizeof(float));
+  return f;
+}
+
 bool CoopVectorBench::ValidateResults(uint32_t config_idx) const {
   if (!m_context) return false;
   if (config_idx == 0u || config_idx == 1u) {
@@ -243,13 +270,16 @@ bool CoopVectorBench::ValidateResults(uint32_t config_idx) const {
     std::vector<uint16_t> out(256, 0u);
     m_context->readBuffer(outBuf, 0, out.size() * sizeof(uint16_t),
                           out.data());
-    bool anyPositive = false;
+    constexpr float kExpectedFp16 = 2.59375f;
     for (uint16_t h : out) {
       uint16_t expBits = (h >> 10) & 0x1Fu;
       if (expBits == 0x1Fu) return false; // NaN or Inf
-      if ((h & 0x7FFFu) != 0u) anyPositive = true;
+      const float val = fp16ToFloat(h);
+      if (!std::isfinite(val) || std::fabs(val - kExpectedFp16) > 0.15f) {
+        return false;
+      }
     }
-    return anyPositive;
+    return true;
   }
   if (config_idx == 2u || config_idx == 3u) {
     ComputeKernel k = (config_idx == 2u) ? m_int8BaselineKernel : m_int8Kernel;
@@ -258,11 +288,10 @@ bool CoopVectorBench::ValidateResults(uint32_t config_idx) const {
     std::vector<int32_t> out(256, 0);
     m_context->readBuffer(outBuf, 0, out.size() * sizeof(int32_t),
                           out.data());
-    bool anyNonZero = false;
     for (int32_t v : out) {
-      if (v > 0) anyNonZero = true;
+      if (v != 68) return false;
     }
-    return anyNonZero;
+    return true;
   }
   return false;
 }

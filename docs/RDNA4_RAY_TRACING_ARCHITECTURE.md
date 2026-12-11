@@ -2,7 +2,7 @@
 
 **Author**: GPUBench Technical Architecture Team  
 **Scope**: AMD RDNA 4 Architecture (Navi 48 / GFX1201 / Radeon AI PRO R9700 / RX 9000 Series), Vulkan 1.4 Ray Query, Dedicated Ray Tracing Pipelines, and Compute  
-**Target Codebase**: `cpp_src/benchmarks/RaySchedulingBench.*`, `kernels/vulkan/rt_scheduling_*.comp`, `shaders/rt_scheduling_*.comp`, `shaders/rt_scheduling_*.rgen`  
+**Target Codebase**: `cpp_src/benchmarks/RaySchedulingBench.*`, `shaders/slang/rt_scheduling_*.slang`, `shaders/slang/modules/*.slang`, `kernels/vulkan/rt_scheduling_*.spv`  
 
 > [!NOTE]
 > **Vulkan Standardized Terminology & Hardware Feature Availability**:
@@ -219,7 +219,7 @@ All benchmarks were evaluated at native **4K UHD (3840×2160, 8,294,400 primary 
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Showroom Studio** (`toycar.glb`) | 108,936 | 57.6 FPS (17.37 ms) | **101.3 FPS (9.87 ms)** | **1.76x (+75.9%)** | 8,294,400 / 8,294,400 | 120.0 dB |
 | **Indoor Atrium** (`sponza.glb`) | 426,064 | 30.5 FPS (32.77 ms) | **68.0 FPS (14.70 ms)** | **2.23x (+123.0%)**| 8,294,400 / 8,294,400 | 120.0 dB |
-| **Outdoor Landscape** (Procedural) | 57,216 | 185.8 FPS (5.38 ms) | **420.0 FPS (2.38 ms)** | **2.26x (+126.1%)**| 8,294,400 / 8,294,400 | 120.0 dB |
+| **Outdoor Landscape** (Procedural) | 46,016 | 185.8 FPS (5.38 ms) | **420.0 FPS (2.38 ms)** | **2.26x (+126.1%)**| 8,294,400 / 8,294,400 | 120.0 dB |
 | **Open-World Forest** (Dense Nature) | 1,051,696| 27.0 FPS (37.00 ms) | **55.0 FPS (18.18 ms)** | **2.04x (+103.7%)**| 8,294,400 / 8,294,400 | 120.0 dB |
 
 Across all four benchmark scenarios, decoupling the ray tracing pipeline with DGC cuts frame render times by **43% to 56%**, doubling interactive framerates while passing both LDR 8-bit and HDR FP32 analytical parity checks (`--verify-parity`).
@@ -320,13 +320,13 @@ The following table summarizes the architectural differences governing ray traci
    Because AMD RDNA 4 lacks hardware Shader Execution Reordering (SER), unified ray tracing pipelines suffer severe SIMD lane serialization under divergent secondary bounces. Use compute-driven ballot compaction (`subgroupBallot`) and Device-Generated Commands (`VK_EXT_device_generated_commands`) to sort and repack rays before dispatching shading micro-kernels.
 3. **Use Decoupled DGC When Shading Heterogeneity Exceeds 4 BSDF Archetypes**:
    When rendering scenes with diverse material sets (e.g., foliage cutouts, clearcoats, hair, skin, glass, and metals), decompose the pipeline into DGC classification and specialized indirect shading kernels. DGC eliminates lane masking and delivers up to a 4.80x throughput increase.
-4. **Maintain 16-Byte Quantized Payloads**:
+4. **Maintain Compact Quantized Payloads**:
    Even with RDNA 4's doubled memory bandwidth, keep queue records compact:
    - Position: Quantized half-floats or scene-relative floats: 6–8 bytes.
    - Direction: Octahedral `snorm16x2`: 4 bytes.
    - Metadata / Pixel Index: 32-bit integer: 4 bytes.
-   - **Total**: 16 bytes. Keeping payloads $\le 16\text{ bytes}$ maximizes cache line utilization, allowing compact ray queue segments to maintain high residency within the monolithic L2 cache and MALL.
+   - **Total**: 16 bytes for material/octant worklist records (and 32 bytes / `2 × float4` for multi-bounce path-tracing bounce state). Keeping payloads compact maximizes cache line utilization, allowing ray queue segments to maintain high residency within the monolithic L2 cache and MALL.
 5. **Zero User LDS in Ray Compaction Shaders**:
    Never allocate large user LDS arrays or use workgroup `barrier()` calls in ray compaction shaders. Use single-wave `subgroupBallot`, `subgroupExclusiveAdd`, and leader `atomicAdd` to maintain maximum WGP wave residency, while leaving LDS capacity available for the hardware traversal stack.
 6. **Enforce 1:1 Wave32 Compute Mapping**:
-   Configure compute kernels as `layout(local_size_x = 32) in;`. Each workgroup maps directly to one RDNA 4 SIMD32 wave slot, eliminating workgroup scheduling overhead and inter-wave synchronization.
+   Configure 32-thread workgroups (`[numthreads(8, 4, 1)]` 2D Wave32 tiles for primary/classification passes and `[numthreads(32, 1, 1)]` for compacted queue stages). Each workgroup maps directly to one RDNA 4 SIMD32 wave slot, eliminating workgroup scheduling overhead and inter-wave synchronization.

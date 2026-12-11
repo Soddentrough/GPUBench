@@ -22,7 +22,11 @@ complete -c gpubench-gui -l exit-on-complete -d "Exit automatically when benchma
 complete -c gpubench-gui -l frames -d "Run for specified number of frames and exit" -r
 complete -c gpubench-gui -l screenshot -d "Save rendered GUI window PNG before exit" -r -F
 complete -c gpubench-gui -l ui-scale -l scale -d "Override UI DPI scaling factor" -r -a "1.0 1.25 1.5 1.75 2.0 2.5"
-complete -c gpubench-gui -l mode -d "Initial instrument mode" -r -a "f1 isa f2 charts perf roofline scorecard f3 rt viewport"
+complete -c gpubench-gui -l mode -d "Initial instrument mode" -r -a "f1 isa f2 charts perf roofline scorecard f3 rt viewport f4 showcase"
+complete -c gpubench-gui -l showcase-preset -d "F4 Showcase era preset" -r -a "naive legacy modern"
+complete -c gpubench-gui -l showcase-overlay -d "F4 Showcase diagnostic overlay" -r -a "beauty overdraw microtri meshlets"
+complete -c gpubench-gui -l showcase-freeze -d "Freeze F4 Showcase culling frustum"
+complete -c gpubench-gui -l showcase-cam -d "F4 Showcase camera preset index" -r -a "0 1 2 3"
 complete -c gpubench-gui -l palette -d "Bring-up phosphor palette" -r -a "amber green paper"
 complete -c gpubench-gui -l verbose -d "Enable verbose logging output"
 complete -c gpubench-gui -l debug -d "Enable Vulkan Khronos Validation Layers"

@@ -111,26 +111,29 @@ void Int8Bench::Run(uint32_t config_idx) {
 }
 
 void Int8Bench::Teardown() {
-  if (vectorKernel) {
-    context->releaseKernel(vectorKernel);
-    vectorKernel = nullptr;
+  if (context) {
+    if (vectorKernel) {
+      context->releaseKernel(vectorKernel);
+    }
+    if (matrixKernel) {
+      context->releaseKernel(matrixKernel);
+    }
+    if (buffer) {
+      context->releaseBuffer(buffer);
+    }
+    if (matrixInputBuffer) {
+      context->releaseBuffer(matrixInputBuffer);
+    }
+    if (outputBuffer) {
+      context->releaseBuffer(outputBuffer);
+    }
+    context = nullptr;
   }
-  if (matrixKernel) {
-    context->releaseKernel(matrixKernel);
-    matrixKernel = nullptr;
-  }
-  if (buffer) {
-    context->releaseBuffer(buffer);
-    buffer = nullptr;
-  }
-  if (matrixInputBuffer) {
-    context->releaseBuffer(matrixInputBuffer);
-    matrixInputBuffer = nullptr;
-  }
-  if (outputBuffer) {
-    context->releaseBuffer(outputBuffer);
-    outputBuffer = nullptr;
-  }
+  vectorKernel = nullptr;
+  matrixKernel = nullptr;
+  buffer = nullptr;
+  matrixInputBuffer = nullptr;
+  outputBuffer = nullptr;
 }
 
 BenchmarkResult Int8Bench::GetResult(uint32_t config_idx) const {

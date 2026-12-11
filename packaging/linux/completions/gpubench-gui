@@ -4,7 +4,7 @@ _gpubench_gui() {
     local cur prev words cword
     _init_completion || return
 
-    local opts="-h --help -v --version -d --device -k --backend -b --benchmark --benchmarks -t --test -g --group --groups -s --scene -r --res --resolution --spp -i --import --input --compare -o --output --output-json --dump-renders --dump --no-dump-renders --no-dump --auto-run --auto-start --run --roofline --exit-on-complete --frames --screenshot --ui-scale --scale --mode --palette --verbose --debug"
+    local opts="-h --help -v --version -d --device -k --backend -b --benchmark --benchmarks -t --test -g --group --groups -s --scene -r --res --resolution --spp -i --import --input --compare -o --output --output-json --dump-renders --dump --no-dump-renders --no-dump --auto-run --auto-start --run --roofline --exit-on-complete --frames --screenshot --ui-scale --scale --mode --showcase-preset --showcase-overlay --showcase-freeze --showcase-cam --palette --verbose --debug"
     local benchmarks="fp64 fp32 dualissue lds indirect fp16 bf16 fp8 fp6 fp4 int8 int4 sparsematrix coopvector membw interconnect l0b l1b l2b l3b cachebw l0_cache cache_latency_curve asyncoverlap pixelfill rayrawtraversal rayasbuild rayintersect rayanyhit rayomm rayprocedural raypayload rayscheduling raydivergence sysmembw sysmemlatency all"
 
     case "$prev" in
@@ -33,7 +33,19 @@ _gpubench_gui() {
             return 0
             ;;
         --mode)
-            COMPREPLY=( $(compgen -W "f1 isa f2 charts perf roofline scorecard f3 rt viewport" -- "$cur") )
+            COMPREPLY=( $(compgen -W "f1 isa f2 charts perf roofline scorecard f3 rt viewport f4 showcase" -- "$cur") )
+            return 0
+            ;;
+        --showcase-preset)
+            COMPREPLY=( $(compgen -W "naive legacy modern" -- "$cur") )
+            return 0
+            ;;
+        --showcase-overlay)
+            COMPREPLY=( $(compgen -W "beauty overdraw microtri meshlets" -- "$cur") )
+            return 0
+            ;;
+        --showcase-cam)
+            COMPREPLY=( $(compgen -W "0 1 2 3" -- "$cur") )
             return 0
             ;;
         --palette)

@@ -38,15 +38,11 @@ void GuiApp::applyVisualizationMetadata() {
                     if (containsCaseInsensitive(nm, "Queue Compaction")) {
                         viz.diagramId = "queue_compaction";
                         viz.caption = "Wave Ballot Stream Compaction & Compact Active Ray Worklist";
-                        viz.linkedViewportMode = 0;
-                        viz.linkedViewportSubIndex = 1;
                     } else if (containsCaseInsensitive(nm, "BVH Traversal")) {
                         viz.assetPath = "renders/render_{scene}_stage1_bvh.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage1_bvh.png";
                         viz.diagramId = "bvh_raw_traversal";
                         viz.caption = "Screen-Space Ray Dispatch Ordering & BVH Traversal Cache Locality";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 0;
                     } else if (containsCaseInsensitive(nm, "128 Lights")) {
                         viz.assetPath = isMega
                             ? "renders/render_{scene}_multilight_128_traditional.png"
@@ -56,15 +52,11 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "128-Light Direct Evaluation via Spatial Light-Binned DGC Dispatch"
                             : "128-Light Direct Evaluation via Monolithic Compute Megakernel";
-                        viz.linkedViewportMode = 0;
-                        viz.linkedViewportSubIndex = 4;
                     } else if (containsCaseInsensitive(nm, "Alpha Cutout")) {
                         viz.assetPath = "renders/render_{scene}_alpha_cutout.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_alpha_cutout.png";
                         viz.diagramId = "bvh_cutout_layers";
                         viz.caption = "Alpha-Cutout Foliage Traversal Divergence & Mid-Traversal Alpha Testing";
-                        viz.linkedViewportMode = 3;
-                        viz.linkedViewportSubIndex = 1;
                     } else if (containsCaseInsensitive(nm, "Path Tracing") && containsCaseInsensitive(nm, "16 SPP")) {
                         viz.assetPath = isMega
                             ? "renders/render_{scene}_pathtracing_16spp_traditional.png"
@@ -74,8 +66,6 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "Unbiased Monte Carlo Path Tracing (16 SPP — Octant-Sorted Wavefront DGC)"
                             : "Unbiased Monte Carlo Path Tracing (16 SPP — Compute Megakernel)";
-                        viz.linkedViewportMode = 2;
-                        viz.linkedViewportSubIndex = 0;
                     } else if (containsCaseInsensitive(nm, "Path Tracing")) {
                         viz.assetPath = isMega
                             ? "renders/render_{scene}_pathtracing_1spp_traditional.png"
@@ -85,8 +75,6 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "Multi-Bounce Monte Carlo Path Tracing (Octant-Sorted Wavefront DGC)"
                             : "Multi-Bounce Monte Carlo Path Tracing (Megakernel / RTP+SER)";
-                        viz.linkedViewportMode = 2;
-                        viz.linkedViewportSubIndex = 1;
                     } else if (containsCaseInsensitive(nm, "Shadow")) {
                         viz.assetPath = "renders/render_{scene}_stage3_shadow.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage3_shadow.png";
@@ -94,15 +82,11 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "Directional Shadow Ray Visibility Pass (Wavefront DGC)"
                             : "Directional Shadow Ray Visibility Pass (RayQuery Megakernel)";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 2;
                     } else if (containsCaseInsensitive(nm, "Ambient Occlusion") || containsCaseInsensitive(nm, "RTAO")) {
                         viz.assetPath = "renders/render_{scene}_stage4_rtao.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage4_rtao.png";
                         viz.diagramId = "cone_divergence";
                         viz.caption = "Cosine-Weighted Hemisphere RTAO Pass";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 3;
                     } else if (containsCaseInsensitive(nm, "Indirect") || containsCaseInsensitive(nm, "GI")) {
                         viz.assetPath = "renders/render_{scene}_stage6_indirect.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage6_indirect.png";
@@ -110,8 +94,6 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "Incoherent Diffuse GI Bounce (Octant-Sorted Wavefront DGC)"
                             : "Incoherent Diffuse GI Bounce (Hemisphere Ray Divergence)";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 5;
                     } else if (containsCaseInsensitive(nm, "Primary")) {
                         viz.assetPath = "renders/render_{scene}_stage2_primary.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage2_primary.png";
@@ -119,8 +101,6 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = isWavefront
                             ? "Primary G-Buffer Ray Generation & Wavefront Material Compaction"
                             : "Coherent Primary G-Buffer Ray Cast & BVH Traversal";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 1;
                     } else if (containsCaseInsensitive(nm, "Material")) {
                         viz.assetPath = isMega
                             ? "renders/render_{scene}_traditional_megakernel.png"
@@ -136,8 +116,6 @@ void GuiApp::applyVisualizationMetadata() {
                         } else {
                             viz.caption = "8-Archetype BSDF Material Shading via Monolithic Compute Megakernel";
                         }
-                        viz.linkedViewportMode = 0;
-                        viz.linkedViewportSubIndex = 1;
                     } else if (containsCaseInsensitive(nm, "Full Frame") || containsCaseInsensitive(nm, "Deferred")) {
                         viz.assetPath = isMega
                             ? "renders/render_{scene}_traditional_megakernel.png"
@@ -149,15 +127,11 @@ void GuiApp::applyVisualizationMetadata() {
                             : (isLegacyInd
                                 ? "End-to-End Hybrid RT Frame (Wavefront Classify + 8x Legacy Indirect)"
                                 : "End-to-End Hybrid Ray-Traced Beauty Frame");
-                        viz.linkedViewportMode = 0;
-                        viz.linkedViewportSubIndex = 2;
                     } else {
                         viz.assetPath = "renders/render_{scene}_stage5_direct.png";
                         viz.fallbackAssetPath = "assets/thumbnails/thumb_{scene}_stage5_direct.png";
                         viz.diagramId = "bvh_rayquery";
                         viz.caption = "Direct PBR Illumination & Reflection Evaluation";
-                        viz.linkedViewportMode = 1;
-                        viz.linkedViewportSubIndex = 4;
                     }
                     continue;
                 }
@@ -184,16 +158,12 @@ void GuiApp::applyVisualizationMetadata() {
                         viz.caption = "Batched Bottom-Level AS (BLAS): 256 Multi-Scale Meshes (5M Triangles)";
                     }
                     viz.diagramId = "bvh_rayquery";
-                    viz.linkedViewportMode = 3;
-                    viz.linkedViewportSubIndex = 0;
                     continue;
                 }
                 if (containsCaseInsensitive(item.id, "Any-Hit") || containsCaseInsensitive(item.id, "RayAnyHit")) {
                     viz.assetPath = "assets/thumbnails/thumb_alpha_layers.png";
                     viz.diagramId = "bvh_cutout_layers";
                     viz.caption = "16-Layer Stacked Alpha-Cutout Planes (Opaque Fast-Path vs Any-Hit Shader)";
-                    viz.linkedViewportMode = 3;
-                    viz.linkedViewportSubIndex = 1;
                     continue;
                 }
                 if (containsCaseInsensitive(item.id, "RayProcedural")) {
@@ -209,8 +179,6 @@ void GuiApp::applyVisualizationMetadata() {
                 if (containsCaseInsensitive(item.id, "Raw") && containsCaseInsensitive(item.id, "Traversal")) {
                     viz.diagramId = "bvh_raw_traversal";
                     viz.caption = "Raw Fixed-Function BVH Box/Triangle Intersection across Stratified Layers";
-                    viz.linkedViewportMode = 1;
-                    viz.linkedViewportSubIndex = 0;
                     continue;
                 }
                 if (containsCaseInsensitive(item.id, "Divergence")) {
@@ -878,7 +846,7 @@ void GuiApp::renderProceduralDiagram(const std::string& diagramId, ImVec2 p0, Im
                             ImVec2(x0 + boxW + gap, (y0 + y1) * 0.5f), cols[i + 1], 1.8f);
             }
         }
-    } else {
+    } else if (diagramId == "cache_hierarchy") {
         // Memory & Cache hierarchy pyramid (L0 -> L1 -> L2 -> L3/MALL -> VRAM)
         const char* tiers[5] = {"L0 VECTOR CACHE", "L1 SHADER ARRAY", "L2 SHARED CACHE", "L3 / INFINITY MALL", "GDDR6 / HBM VRAM"};
         for (int i = 0; i < 5; ++i) {
@@ -892,6 +860,17 @@ void GuiApp::renderProceduralDiagram(const std::string& diagramId, ImVec2 p0, Im
             dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.0f);
             dl->AddText(ImVec2(x0 + s(8.0f), y0 + s(2.0f)), col, tiers[i]);
         }
+    } else {
+        const float padX = w * 0.08f;
+        const float padY = h * 0.25f;
+        ImVec2 boxMin(p0.x + padX, p0.y + padY);
+        ImVec2 boxMax(p1.x - padX, p1.y - padY);
+        dl->AddRectFilled(boxMin, boxMax, elevCol, 0.0f);
+        dl->AddRect(boxMin, boxMax, redCol, 0.0f, 0, 1.5f);
+        const std::string msg = "UNKNOWN DIAGRAM: " + diagramId;
+        dl->AddText(ImVec2(boxMin.x + s(10.0f), boxMin.y + s(12.0f)), amberCol, msg.c_str());
+        dl->AddText(ImVec2(boxMin.x + s(10.0f), boxMin.y + s(34.0f)), mutedCol,
+                    "No schematic renderer registered for this diagramId");
     }
     dl->PopClipRect();
 }

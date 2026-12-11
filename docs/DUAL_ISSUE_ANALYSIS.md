@@ -29,33 +29,33 @@ Modern GPU microarchitectures have evolved beyond simple SIMD vector execution p
 
 The suite evaluates hardware through 7 distinct configurations structured symmetrically across floating-point, integer, and mixed datapaths:
 
-### Config 0: `Standard FP32`
+### Config 0: `FP32 Serialized (1 Chain / Low ILP)`
 - **Workload**: Ping-pong dependent FP32 accumulator chains (`val0` and `val1`).
 - **Architectural Purpose**: Establishes the true single-issue FP32 baseline (1 instruction per cycle). By enforcing strict RAW dependency between accumulator pairs while providing sufficient vector width to saturate the single-issue ALU pipeline, it prevents compilers (such as Mesa ACO) from prematurely co-issuing dual instructions, ensuring an honest 1-issue baseline.
 
-### Config 1: `Dual-Issue FP32 (Partial Co-Issue)`
+### Config 1: `FP32 Moderate ILP (8 Chains)`
 - **Workload**: 8 independent FP32 accumulator chains (`val0..val7`).
 - **Architectural Meaning**: Moderate Instruction-Level Parallelism (ILP). While superscalar schedulers and compiler pairers have enough independent instructions to form dual-issue pairs, the 8-chain depth is insufficient to hide instruction latency across every clock cycle. The pipeline exhibits intermittent data-dependency bubbles, alternating between 2-issue and 1-issue cycles.
 - **What It Measures**: Measures realistic dual-issue scaling efficiency under moderate ILP typical of compiled game shaders and compute kernels (which rarely possess 16 completely independent operations queued back-to-back), demonstrating how much co-issue speedup hardware achieves before peak synthetic saturation.
 
-### Config 2: `Dual-Issue FP32 (FP32+FP32)`
+### Config 2: `FP32 Peak ILP / Dual-Issue (16 Chains)`
 - **Workload**: 16 independent FP32 accumulator chains (`val0..val15`).
-- **Architectural Meaning & Measurement**: Peak Instruction-Level Parallelism (16 chains). Saturates the dual-issue silicon ceiling (2 FP32 instructions per cycle), measuring maximum theoretical speedup (up to 2.0x+ over Standard FP32) when both execution pipelines fire continuously.
+- **Architectural Meaning & Measurement**: Peak Instruction-Level Parallelism (16 chains). Saturates the dual-issue silicon ceiling (2 FP32 instructions per cycle), measuring maximum theoretical speedup (up to 2.0x+ over Config 0) when both execution pipelines fire continuously.
 
-### Config 3: `INT32 Baseline (Ping-Pong)`
+### Config 3: `INT32 Serialized (1 Chain / Low ILP)`
 - **Workload**: Ping-pong dependent INT32 accumulator pair (`val0` and `val1`).
 - **Architectural Meaning & Measurement**: Establishes the true single-issue INT32 integer baseline (1 instruction per cycle; single integer datapath) by enforcing sequential data dependency between `val0` and `val1`.
 
-### Config 4: `INT32 ILP8 (Moderate ILP)`
+### Config 4: `INT32 Moderate ILP (8 Chains)`
 - **Workload**: 8 independent INT32 accumulator chains (`val0..val7`).
 - **Architectural Meaning**: Moderate integer Instruction-Level Parallelism (8 chains).
-- **What It Measures**: Tests whether the integer execution pipeline can achieve any dual-issue speedup under moderate instruction parallelism. On architectures with only one integer ALU per SIMD (such as RDNA 3/3.5), throughput remains identical to Standard INT32 (~1.00x), proving that integer execution is strictly datapath-limited rather than latency-bound.
+- **What It Measures**: Tests whether the integer execution pipeline can achieve any dual-issue speedup under moderate instruction parallelism. On architectures with only one integer ALU per SIMD (such as RDNA 3/3.5), throughput remains identical to Config 3 (~1.00x), proving that integer execution is strictly datapath-limited rather than latency-bound.
 
-### Config 5: `INT32 ILP16 (Peak Dual-Issue)`
+### Config 5: `INT32 Peak ILP / Dual-Issue (16 Chains)`
 - **Workload**: 16 independent INT32 accumulator chains (`val0..val15`).
-- **Architectural Purpose**: Tests whether the GPU microarchitecture possesses dual integer ALUs. On architectures with only one integer pipeline (e.g. NVIDIA Ampere/Ada), this remains at ~1.0x over Standard INT32.
+- **Architectural Purpose**: Tests whether the GPU microarchitecture possesses dual integer ALUs. On architectures with only one integer pipeline (e.g. NVIDIA Ampere/Ada), this remains at ~1.0x over Config 3.
 
-### Config 6: `Concurrent Mixed (FP32+INT32)`
+### Config 6: `Concurrent Mixed (FP32 + INT32)`
 - **Workload**: Balanced 1:1 instruction mix of 16 independent FP32 FMA instructions (32 FLOPs) and 8 independent INT32 add+and pairs (16 INT32 instructions = 16 IOPs), totaling 48 operations per inner loop iteration.
 - **Architectural Purpose**: Tests concurrent execution across decoupled floating-point and integer execution units (simultaneous $1\times \text{FP32} + 1\times \text{INT32}$ instruction issue per cycle).
 
@@ -67,28 +67,28 @@ Running `./build/gpubench -b dualissue -d 0 -k vulkan,rocm,opencl` produces cros
 
 ```text
   [Compute]
-  ╭─ Dual-Issue ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ╭─ ILP & Dual-Issue ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ Workload                                       │ Backend  │             Throughput │ Details / Speedup                       │
   ├────────────────────────────────────────────────┼──────────┼────────────────────────┼─────────────────────────────────────────┤
-  │ Standard FP32                                  │ OpenCL   │           12.63 TFLOPS │ [Baseline]                              │
+  │ FP32 Serialized (1 Chain / Low ILP)            │ OpenCL   │           12.63 TFLOPS │ [Baseline]                              │
   │                                                │ ROCm     │           12.34 TFLOPS │ [Baseline]                              │
   │                                                │ Vulkan   │           17.40 TFLOPS │ [Baseline]                              │
-  │ Dual-Issue FP32 (Partial Co-Issue)             │ OpenCL   │           22.16 TFLOPS │ └──> 1.75x (+75.5%)                     │
+  │ FP32 Moderate ILP (8 Chains)                   │ OpenCL   │           22.16 TFLOPS │ └──> 1.75x (+75.5%)                     │
   │                                                │ ROCm     │           21.69 TFLOPS │ └──> 1.76x (+75.8%)                     │
   │                                                │ Vulkan   │           24.41 TFLOPS │ └──> 1.40x (+40.3%)                     │
-  │ Dual-Issue FP32 (FP32+FP32)                    │ OpenCL   │           22.82 TFLOPS │ └──> 1.81x (+80.7%)                     │
+  │ FP32 Peak ILP / Dual-Issue (16 Chains)         │ OpenCL   │           22.82 TFLOPS │ └──> 1.81x (+80.7%)                     │
   │                                                │ ROCm     │           30.37 TFLOPS │ └──> 2.46x (+146.0%)                    │
   │                                                │ Vulkan   │           25.01 TFLOPS │ └──> 1.44x (+43.8%)                     │
-  │ Standard INT32                                 │ OpenCL   │              9.95 TOPS │ [Baseline]                              │
+  │ INT32 Serialized (1 Chain / Low ILP)           │ OpenCL   │              9.95 TOPS │ [Baseline]                              │
   │                                                │ ROCm     │             13.65 TOPS │ [Baseline]                              │
   │                                                │ Vulkan   │             13.63 TOPS │ [Baseline]                              │
-  │ Dual-Issue INT32 (Partial Co-Issue)            │ OpenCL   │              9.95 TOPS │ └──> 1.00x (+0.1%)                      │
+  │ INT32 Moderate ILP (8 Chains)                  │ OpenCL   │              9.95 TOPS │ └──> 1.00x (+0.1%)                      │
   │                                                │ ROCm     │             13.48 TOPS │ └──> 0.99x (-1.2%)                      │
   │                                                │ Vulkan   │             13.29 TOPS │ └──> 0.98x (-2.5%)                      │
-  │ Dual-Issue INT32 (INT32+INT32)                 │ OpenCL   │              9.71 TOPS │ └──> 0.98x (-2.4%)                      │
+  │ INT32 Peak ILP / Dual-Issue (16 Chains)        │ OpenCL   │              9.71 TOPS │ └──> 0.98x (-2.4%)                      │
   │                                                │ ROCm     │             13.73 TOPS │ └──> 1.01x (+0.6%)                      │
   │                                                │ Vulkan   │             13.86 TOPS │ └──> 1.02x (+1.7%)                      │
-  │ Dual-Issue Mixed (FP32+INT32)                  │ OpenCL   │             17.09 TOPS │ └──> 1.72x (+71.8%)                     │
+  │ Concurrent Mixed (FP32 + INT32)                │ OpenCL   │             17.09 TOPS │ └──> 1.72x (+71.8%)                     │
   │                                                │ ROCm     │             23.03 TOPS │ └──> 1.69x (+68.8%)                     │
   │                                                │ Vulkan   │             16.44 TOPS │ └──> 1.21x (+20.7%)                     │
   ╰────────────────────────────────────────────────┴──────────┴────────────────────────┴─────────────────────────────────────────╯

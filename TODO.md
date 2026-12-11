@@ -1,13 +1,13 @@
 # GPUBench Roadmap & TODOs
 
 ## Completed in v1.0.0
-- [x] **FP32 Dual-Issue SIMD32 RDNA4 Dual-Issue Saturation**: Expanded `hip_kernels/fp32.hip` to 32 `float4` accumulators in a ring chain, achieving 44+ TFLOPS on Navi 48.
-- [x] **FP16 & BF16 Packed Math Saturation**: Upgraded `shaders/fp16.comp` and `shaders/bf16.comp` to 32 `f16vec4` accumulators (256 FLOPs/iter) and corrected FLOP accounting in `Fp16Bench.cpp` / `Bf16Bench.cpp`.
+- [x] **FP32 Dual-Issue SIMD32 Saturation**: Tuned `hip_kernels/fp32.hip` to 8 independent `float4` accumulators (32 scalar FMACs/iter), balancing dual-issue saturation with register occupancy on RDNA 4.
+- [x] **FP16 & BF16 Packed Math Saturation**: Upgraded `shaders/fp16.comp` (16 `f16vec4` accumulators) and `shaders/bf16.comp` (16 `bf16vec4` + 16 `float` accumulators, 256 ops/iter) and corrected FLOP accounting in `Fp16Bench.cpp` / `Bf16Bench.cpp`.
 - [x] **Memory Bandwidth Write-Mode Guard**: Eliminated redundant loads from `InputBuffer` in `shaders/membw_*.comp` during write-only sweeps to dedicate 100% of memory bus bandwidth to streaming stores.
 - [x] **Ray Tracing Payload Register Pressure Integrity**: Initialized and accumulated all payload fields in `shaders/raypayload_*.rgen` before/after `traceRayEXT` to accurately test register pressure and spilling.
-- [x] **Asynchronous Vulkan In-Flight Command Ring**: Decoupled per-dispatch synchronous `vkWaitForFences` stalls in `VulkanContext.cpp` with a 16-frame in-flight command buffer ring and 3-second TDR hang watchdog.
+- [x] **Asynchronous Vulkan In-Flight Command Ring**: Decoupled per-dispatch synchronous `vkWaitForFences` stalls in `VulkanContext.cpp` with a 4-frame in-flight command buffer ring (`kMaxInFlight = 4`) and 30-second fence timeout watchdog.
 - [x] **Pixel Fill Rate (ROP Throughput) Benchmark**: Built offscreen Vulkan rasterization pipeline measuring RGBA8, RGBA16F HDR, and Alpha Blending fill rates in GPixels/s.
-- [x] **Real-time Hardware Telemetry HUD**: Added sysfs hardware telemetry monitoring (temperatures, power draw, core/memory clocks, VRAM usage) in `gpubench-gui`.
+- [x] **Real-time Hardware Telemetry HUD**: Added cross-platform hardware telemetry monitoring (Linux sysfs/hwmon/NVML and Windows DXGI/PDH/ADL2/NVML: temperatures, power draw, core/memory clocks, VRAM usage) in `gpubench-gui`.
 - [x] **Benchmark Naming & Progress Bar Fixes**: Renamed `"Performance"` to `"Device Memory Bandwidth"`, fixed `Fp6Bench` naming, and fixed ROCm compilation progress bar rendering.
 - [x] **4K UHD Default Render Dimensions**: Initialized default render target dimensions to 4K UHD (`3840 x 2160`, ~8.29M primary rays) for GPUs with $\ge 16$ GB VRAM (with automatic graceful tier down to 1440p/1080p for lower VRAM cards), plus CLI `-r`/`--resolution` and GUI resolution preset selection.
 - [x] **Dynamic Multi-Scale GUI Layout & Results Visibility**: Engineered responsive ImGui table column sizing with dedicated score columns, preventing result clipping under UI scaling (1.0x to 2.5x).
@@ -99,5 +99,7 @@
 - **Resource Management & RAII**: Transition remaining raw Vulkan/backend resource handles to full RAII semantics using C++ smart pointers with custom deleters or `Vulkan-Hpp` to guarantee leak-free teardowns.
 - **Dynamic Workgroup Dispatch Scaling**: Further generalize dynamic CU/SM workgroup scaling across remaining legacy kernels for low-power IGPs and ultra-wide discrete GPUs alike.
 - **Modular Execution Engine**: Decouple `BenchmarkRunner::run()` timing loops cleanly from terminal/GUI formatting callbacks.
-- **Teardown Null-Safety**: Implement explicit initialization and null checks across all benchmark `Teardown()` routines to ensure resilience if `Setup()` aborts early.
+- **Teardown Null-Safety**: Core compute benchmarks (`Int4Bench`, `DualIssueBench`, `Fp32Bench`, `Fp64Bench`, `Int8Bench`) now guard `context` in `Teardown()`; extend consistent null-guards across all remaining benchmark `Teardown()` routines if `Setup()` aborts early.
+- **CI & Flatpak Packaging Parity**: Add CI compile coverage for ROCm/HIP headers (`hiprtc`/dynamic paths) and OpenCL headers, and bundle `slangc`, `glslc`, Vulkan 1.4 headers, and `SDL3` inside `packaging/linux/flatpak/io.github.soddentrough.gpubench.yml` for offline `flatpak-builder` sandboxes.
+- **F4 Showcase CLI/JSON Integration**: Optionally expose F4 Showcase (`Naive` vs. `Legacy` vs. `Modern`) in `gpubench` CLI and unified v2.0 JSON reporting.
 

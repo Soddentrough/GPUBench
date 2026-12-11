@@ -2,7 +2,7 @@
 
 **Author**: GPUBench Technical Architecture Team  
 **Scope**: AMD RDNA 3 Architecture (Navi 3x / GFX1100 / RX 7900 Series), Vulkan 1.4 Ray Query & Compute  
-**Target Codebase**: `cpp_src/benchmarks/RaySchedulingBench.*`, `kernels/vulkan/rt_scheduling_*.comp`, `shaders/rt_scheduling_*.comp`  
+**Target Codebase**: `cpp_src/benchmarks/RaySchedulingBench.*`, `shaders/slang/rt_scheduling_*.slang`, `shaders/slang/modules/*.slang`, `kernels/vulkan/rt_scheduling_*.spv`  
 
 > [!NOTE]
 > **Vulkan Device-Generated Commands (DGC) vs. DirectX 12 Terminology**:
@@ -524,19 +524,19 @@ In previous investigations on 96-CU hardware (such as the RX 7900 XTX), an exper
 
 We implemented three hardware-agnostic architectural fixes across the shaders and runtime:
 
-1. **256-Byte Cache-Line Strided Counters (`rt_scheduling_common.glsl`)**:
+1. **256-Byte Cache-Line Strided Counters (`shaders/slang/modules/rt_types.slang`)**:
    By striding each counter slot by 64 `uint32_t` values (256 bytes):
    ```glsl
    #define Q_COUNTER_STRIDE  64u
    #define Q_COUNTER_IDX(q)  ((q) * Q_COUNTER_STRIDE)
    #define Q_SNAPSHOT_IDX(q) ((16u + (q)) * Q_COUNTER_STRIDE)
-   #define Q_PREFIX_IDX(q)   ((32u + (q)) * Q_COUNTER_STRIDE)
+   // Prefix sums are stored contiguously at uint offset (2048u + q)
    ```
    Every queue's atomic counter resides on a distinct cache line with 64-byte padding, minimizing cross-queue atomic cache line contention and bank serialization across modern GPU memory hierarchies without vendor branching.
 2. **Direct-to-VRAM Wave Compaction**:
    Eliminated intermediate `ldsPayload` and the second `barrier()`. Active threads compute their target slot from `ldsBaseSlot[q] + rankInQueue` and write directly to VRAM. LDS usage dropped from 676 bytes down to just 32 bytes (and further to zero with pure Wave32 ballot compaction).
-3. **Strict 16-Byte Payloads & Fair Microbench Sizing**:
-   Ray payloads remain strictly 16 bytes (`vec4`). Shading microbenchmarks evaluate homogeneous material branches with identical ALU math.
+3. **Compact Quantized Payloads & Fair Microbench Sizing**:
+   Material/octant worklist payloads remain quantized at 16 bytes (`float4`), while multi-bounce path-tracing bounce records use 32 bytes (`2 × float4`). Shading microbenchmarks evaluate homogeneous material branches with identical ALU math.
 
 ---
 
@@ -549,8 +549,8 @@ While the current implementation achieves 2.2x–4.7x speedups and high-fidelity
    - *Operational Context*: In real-world rendering, diffuse, glossy, and specular bounces naturally distribute across octants (observed maximum load in any single octant is $<30\%$). With `queueCapacity` sized with adequate headroom (e.g. 35% of total ray count), no rays are lost.
    - *Future Work*: For synthetic or extreme laser-collimated scenarios where 100% of rays travel in a single octant direction, a dynamic fallback heap or multi-pass secondary spillover allocation should be introduced.
 
-2. **Fixed Subgroup Wave32 Architecture Invariant (`local_size_x = 32`)**:
-   - *Behavior*: Compaction kernels configure `layout(local_size_x = 32, local_size_y = 1) in;` and use single-wave ballot and arithmetic prefix operations (`subgroupExclusiveAdd`).
+2. **Fixed Subgroup Wave32 Architecture Invariant (32-Thread Workgroups)**:
+   - *Behavior*: Compaction and shading/bounce kernels configure 32-thread workgroups (`[numthreads(8, 4, 1)]` 2D Wave32 tiles on Megakernel & Classify; `[numthreads(32, 1, 1)]` on Bounce, Material, Shadow, Light, Resolve, and Reset) and use single-wave ballot and arithmetic prefix operations (`WaveActiveBallot` / `WavePrefixCountBits` in Slang / `subgroupExclusiveAdd` in SPIR-V).
    - *Operational Context*: On modern AMD RDNA (Wave32) and NVIDIA (Warp32), 32 threads map 1-to-1 with the native execution wave/warp, eliminating inter-wave synchronization overhead.
    - *Future Work*: For architectures executing in 64-thread modes (such as older AMD GCN/Vega or explicit Wave64 compute pipelines), multi-wave workgroups with cross-wave LDS reductions should be parameterized via specialization constants (`layout(constant_id = ...) const uint SUBGROUP_SIZE = 32;`).
 
