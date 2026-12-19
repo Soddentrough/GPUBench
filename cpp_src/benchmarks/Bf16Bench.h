@@ -219,9 +219,14 @@ public:
     return e;
   }
   double GetOperationalIntensity(uint32_t config_idx = 0) const override {
-    // Config 0 (bf16.comp): 32768 * 256 ops (8,388,608 FLOPs) / (8 B read + 8 B write = 16 B) = 524,288.0 FLOP/B
-    // Config 1 (coop_matrix_bf16.comp): 32768 * 8192 FLOPs / (512 B A + 512 B B + 1024 B C = 2048 B) = 131,072.0 FLOP/B
-    return (config_idx == 0u) ? 524288.0 : 131072.0;
+    if (config_idx == 0u) {
+      // bf16.comp: 32768 * 256 ops / (8 B read + 8 B write = 16 B) = 524,288.0 FLOP/B
+      return (32768.0 * 256.0) / 16.0;
+    }
+    const double flops = 32768.0 * (2.0 * tileM * tileN * tileK);
+    const double bytes = static_cast<double>(tileM * tileK + tileK * tileN) * 2.0 +
+                         static_cast<double>(tileM * tileN) * 4.0;
+    return (bytes > 0.0) ? (flops / bytes) : 0.0;
   }
   int GetSortWeight() const override { return 35; }
   uint32_t GetExpectedKernelCount() const override { return 2; }

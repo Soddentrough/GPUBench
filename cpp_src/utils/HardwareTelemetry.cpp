@@ -1299,6 +1299,26 @@ GpuTelemetryData HardwareTelemetry::queryGpuPowerSample(uint32_t deviceIndex) {
 #endif
 }
 
+GpuTelemetryData HardwareTelemetry::queryGpuPowerSampleByPciBusId(
+    const std::string &pciBusId, uint32_t fallbackDeviceIndex) {
+#ifdef _WIN32
+  if (!pciBusId.empty()) {
+    GpuTelemetryData full = queryGpuByPciBusId(pciBusId, fallbackDeviceIndex);
+    if (full.isAvailable) {
+      GpuTelemetryData sample;
+      sample.deviceIndex = full.deviceIndex;
+      if (WindowsDxgiTelemetry::instance().queryPowerSample(full.deviceIndex, sample)) {
+        return sample;
+      }
+      return full;
+    }
+  }
+  return queryGpuPowerSample(fallbackDeviceIndex);
+#else
+  return queryGpuByPciBusId(pciBusId, fallbackDeviceIndex);
+#endif
+}
+
 GpuTelemetryData HardwareTelemetry::queryGpuByPciBusId(const std::string &pciBusId,
                                                        uint32_t fallbackDeviceIndex) {
 #ifdef _WIN32

@@ -45,17 +45,7 @@ int main(int argc, char **argv) {
   CLI::App app{"GPUBench"};
   app.set_version_flag("-v,--version", GPUBENCH_VERSION);
 
-  std::vector<std::string> benchmarks_to_run;
-  app.add_option("-b,--benchmarks,--benchmark", benchmarks_to_run,
-                 "Benchmarks to run (comma-separated, can also be a group name)")
-      ->delimiter(',');
-
-  std::vector<std::string> groups_to_run;
-  app.add_option("-g,--groups,--group", groups_to_run,
-                 "Benchmark group(s) to run: compute, memory, scheduling, graphics, raster, raytracing, system (or all)")
-      ->delimiter(',');
-
-  app.footer(
+  static constexpr const char *kCliFooter =
       "\nBENCHMARK GROUPS & INCLUDED TESTS:\n"
       "  compute     Compute arithmetic units (vector, matrix & sparse tensor operations):\n"
       "              FP64, FP32, ILP & Dual-Issue, LDS Bank Conflicts,\n"
@@ -71,7 +61,7 @@ int main(int argc, char **argv) {
       "  raster      Fixed-function rasterization & ROP pixel fill rates (subset of graphics):\n"
       "              Pixel Fill Rate (RGBA8, RGBA16F HDR, Alpha Blending)\n"
       "  raytracing  Hardware BVH traversal, intersection & scheduling (subset of graphics, alias: 'rt'):\n"
-      "              RayRawTraversal (Raw BVH Traversal: Coherent Triangles & Deep Multi-Layer BVH8),\n"
+      "              RayRawTraversal (Coherent Triangles & Deep Multi-Layer BVH8),\n"
       "              RayIntersect, RayAnyHit, RayOMM (Opacity Micromaps), RayProcedural,\n"
       "              RayDivergence, RayPayload, RayASBuild, RayScheduling (Megakernel vs DGC / SER)\n"
       "  system      Host CPU & RAM system memory:\n"
@@ -79,15 +69,33 @@ int main(int argc, char **argv) {
       "  all         Run all benchmark groups across enabled devices\n\n"
       "METHODOLOGY DISCLOSURES & EXECUTION NOTES:\n"
       "  Baseline:    Vulkan backend targets Vulkan 1.4 with VMA 3.5.0 and persistent disk VkPipelineCache.\n"
-      "  Precisions:  BF16, FP8, FP6, FP4, INT4, SparseMatrix, CoopVector, and RayOMM require\n"
-      "               native hardware and API/driver support; unsupported combinations report UNSUPPORTED\n"
+      "  Precisions:  BF16, FP8, FP6, FP4, INT4, SparseMatrix, CoopVector, and RayOMM require native\n"
+      "               hardware and API/driver support; unsupported combinations report UNSUPPORTED\n"
       "               without silent fallback or fake stubs.\n"
       "  Roofline:    Pass --roofline to print an Empirical Roofline Model table (ridge points & bottleneck\n"
       "               classification) from measured memory/cache ceilings and compute peaks.\n"
       "  Validation:  Executed benchmarks always verify output buffers analytically and exit non-zero on INVALID.\n"
       "  Strict Mode: --strict aborts execution with a non-zero exit code if active background GPU contention\n"
-      "               is detected (override with -f/--force).\n"
-  );
+      "               is detected (override with -f/--force).\n";
+
+  class PreservedFooterFormatter : public CLI::Formatter {
+  public:
+    PreservedFooterFormatter() { enable_footer_formatting_ = false; }
+    std::string make_footer(const CLI::App *) const override {
+      return kCliFooter;
+    }
+  };
+  app.formatter(std::make_shared<PreservedFooterFormatter>());
+
+  std::vector<std::string> benchmarks_to_run;
+  app.add_option("-b,--benchmarks,--benchmark", benchmarks_to_run,
+                 "Benchmarks to run (comma-separated, can also be a group name)")
+      ->delimiter(',');
+
+  std::vector<std::string> groups_to_run;
+  app.add_option("-g,--groups,--group", groups_to_run,
+                 "Benchmark group(s) to run: compute, memory, scheduling, graphics, raster, raytracing, system (or all)")
+      ->delimiter(',');
 
   bool list_benchmarks = false;
   app.add_flag("--list-benchmarks,--list", list_benchmarks,
@@ -159,8 +167,8 @@ int main(int argc, char **argv) {
 
   std::string scene_str = "all";
   app.add_option("-s,--scene", scene_str,
-                 "Ray tracing benchmark scenario: showroom, indoor, outdoor, forest, all (default: all)")
-      ->check(CLI::IsMember({"showroom", "indoor", "outdoor", "forest", "aaa_forest", "all"}, CLI::ignore_case));
+                 "Ray tracing benchmark scenario: showroom, indoor, outdoor (landscape), forest, all (default: all)")
+      ->check(CLI::IsMember({"showroom", "indoor", "outdoor", "landscape", "forest", "aaa_forest", "all"}, CLI::ignore_case));
 
   std::string resolution_str = "4k";
   app.add_option("-r,--res,--resolution", resolution_str,

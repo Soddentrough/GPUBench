@@ -296,14 +296,76 @@ TEST_CASE(ModernizationAnd2026, EmpiricalRooflineAnalysisAndEdgeCases) {
   bool foundInt8VecPoint = false;
   for (const auto &wp : dr.workloadPoints) {
     ASSERT_TRUE(wp.metric == "TFLOPS" || wp.metric == "TOPS");
-    ASSERT_GT(wp.attainmentPct, 0.0);
-    ASSERT_LE(wp.attainmentPct, 100.0);
+    // Generic test GPU has no published spec peaks, so self-defining ceiling
+    // workloads must be marked as CEILING ("self") instead of fake 100.0%.
+    ASSERT_TRUE(wp.isSelfCeiling);
+    ASSERT_EQ(wp.attainmentBasis, "self");
+    ASSERT_NEAR(wp.attainmentPct, 0.0, 1e-6);
     if (wp.label == "INT8 (Vector)") {
       foundInt8VecPoint = true;
       ASSERT_EQ(wp.targetCeilingName, "INT8 Vector");
     }
   }
   ASSERT_TRUE(foundInt8VecPoint);
+
+  // Verify RooflineModel never fabricates OI from substring guesses when absent.
+  ResultData unknownOi{};
+  unknownOi.metric = "TFLOPS";
+  unknownOi.benchmarkName = "FP32";
+  unknownOi.operationalIntensity = 0.0;
+  unknownOi.hasPerfQueryTelemetry = false;
+  ASSERT_NEAR(gpubench::RooflineModel::inferOperationalIntensity(unknownOi), 0.0, 1e-9);
+
+  // Verify Roofline Sweep probes trace against ceilings without raising FP32 peak,
+  // and R9700 FP32 reports honest % of DeviceDatabase spec boost peak.
+  ResultData r9700Fp32{};
+  r9700Fp32.backendName = "Vulkan";
+  r9700Fp32.deviceName = "AMD Radeon AI PRO R9700";
+  r9700Fp32.vendorId = 0x1002;
+  r9700Fp32.deviceId = 0x7551;
+  r9700Fp32.benchmarkName = "FP32";
+  r9700Fp32.component = "Compute";
+  r9700Fp32.subcategory = "FP32";
+  r9700Fp32.metric = "TFLOPS";
+  r9700Fp32.operations = 43020000000ULL;
+  r9700Fp32.invocations = 1;
+  r9700Fp32.time_ms = 1.0;
+  r9700Fp32.operationalIntensity = 524288.0;
+  r9700Fp32.isValid = true;
+  ResultData r9700Probe = r9700Fp32;
+  r9700Probe.benchmarkName = "Roofline Sweep (OI 1 FLOP/B)";
+  r9700Probe.subcategory = "Empirical Roofline Sweep";
+  r9700Probe.metric = "GFLOPS";
+  r9700Probe.operations = 550000000ULL;
+  r9700Probe.operationalIntensity = 1.0;
+  ResultData r9700Bw = r9700Fp32;
+  r9700Bw.benchmarkName = "Device Memory Bandwidth (Read 1024 threads/group)";
+  r9700Bw.component = "Memory";
+  r9700Bw.subcategory = "Bandwidth";
+  r9700Bw.metric = "GB/s";
+  r9700Bw.operations = 610000000ULL;
+  r9700Bw.operationalIntensity = 0.0625;
+  const auto r9700Rooflines = gpubench::RooflineModel::analyze({r9700Bw, r9700Fp32, r9700Probe});
+  ASSERT_EQ(r9700Rooflines.size(), 1u);
+  ASSERT_NEAR(r9700Rooflines[0].specFp32Tops, 47.80, 1e-2);
+  ASSERT_NEAR(r9700Rooflines[0].primaryFp32Gops(), 43020.0, 1e-1);
+  bool foundSpecFp32 = false;
+  bool foundProbe = false;
+  for (const auto &wp : r9700Rooflines[0].workloadPoints) {
+    if (wp.label == "FP32") {
+      foundSpecFp32 = true;
+      ASSERT_FALSE(wp.isSelfCeiling);
+      ASSERT_EQ(wp.attainmentBasis, "spec");
+      ASSERT_NEAR(wp.attainmentPct, (43.02 / 47.80) * 100.0, 0.2);
+    } else if (wp.isProbe) {
+      foundProbe = true;
+      ASSERT_TRUE(wp.isMemoryBound);
+      ASSERT_EQ(wp.attainmentBasis, "measured");
+      ASSERT_NEAR(wp.attainmentPct, (550.0 / 610.0) * 100.0, 0.5);
+    }
+  }
+  ASSERT_TRUE(foundSpecFp32);
+  ASSERT_TRUE(foundProbe);
 
   bool foundFp32VramRidge = false;
   for (const auto &rp : dr.ridgePoints) {

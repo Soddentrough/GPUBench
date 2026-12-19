@@ -419,7 +419,8 @@ void GuiApp::renderRooflinePanel() {
     });
 
     const size_t totalInDomain = bars.size();
-    const size_t maxBars = 16u;
+    static bool s_showAllBars = false;
+    const size_t maxBars = s_showAllBars ? totalInDomain : 16u;
     if (bars.size() > maxBars) {
         // Keep the top-performing tail (end of ascending-sorted array)
         bars.erase(bars.begin(), bars.end() - static_cast<std::ptrdiff_t>(maxBars));
@@ -496,11 +497,18 @@ void GuiApp::renderRooflinePanel() {
         ImGui::TextColored(c.textMuted, "WORKLOADS COMPARED");
         pushBoldFont();
         if (fp32PerfVal > 0.0 && topPerfItem->perfVal > fp32PerfVal * 1.05) {
-            ImGui::TextColored(c.cyanAccent, "%zu shown (%.1fx vs FP32)", bars.size(), topPerfItem->perfVal / fp32PerfVal);
+            ImGui::TextColored(c.cyanAccent, "%zu/%zu (%.1fx vs FP32)", bars.size(), totalInDomain, topPerfItem->perfVal / fp32PerfVal);
         } else {
             ImGui::TextColored(c.textPrimary, "%zu of %zu shown", bars.size(), totalInDomain);
         }
         popBoldFont();
+        if (totalInDomain > 16u) {
+            char toggleLbl[32];
+            std::snprintf(toggleLbl, sizeof(toggleLbl), s_showAllBars ? "TOP 16" : "ALL (%zu)", totalInDomain);
+            if (tacticalButton("##ChartToggleAllBars", toggleLbl, ImVec2(0.0f, s(19.0f)), s_showAllBars, c)) {
+                s_showAllBars = !s_showAllBars;
+            }
+        }
 
         ImGui::EndTable();
     }
@@ -543,13 +551,7 @@ void GuiApp::renderRooflinePanel() {
         if (hasAnyPower) {
             rightVals[i] = b.effVal;
             rightBarTexts[i] = b.effText.empty() ? "N/A" : b.effText;
-            if (b.watts > 0.0) {
-                char wtLbl[24];
-                std::snprintf(wtLbl, sizeof(wtLbl), "%.0f W", b.watts);
-                rightTickStorage[i] = wtLbl;
-            } else {
-                rightTickStorage[i] = "N/A";
-            }
+            rightTickStorage[i] = b.shortLabel;
             rightFillCols[i] = toU32(isLatencyDom ? c.warnColor : c.okColor, 0.82f);
             rightLineCols[i] = toU32(isLatencyDom ? c.warnColor : c.okColor, 1.0f);
         } else {
@@ -598,7 +600,8 @@ void GuiApp::renderRooflinePanel() {
     const double leftAxisMax = computeBarAxisMax(perfVals, leftTickStorage, leftBarTexts, maxPerf);
     const double rightAxisMax = computeBarAxisMax(rightVals, rightTickStorage, rightBarTexts, maxRight);
 
-    const float plotH = std::max(s(175.0f), ImGui::GetContentRegionAvail().y - s(4.0f));
+    const float minPerBarH = (count > 16) ? s(22.0f) : s(16.0f);
+    const float plotH = std::max({s(175.0f), ImGui::GetContentRegionAvail().y - s(4.0f), minPerBarH * static_cast<float>(count) + s(58.0f)});
     const ImPlotFlags chartFlags = ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText | ImPlotFlags_NoBoxSelect;
     const ImPlotAxisFlags xAxisFlags = ImPlotAxisFlags_Lock | ImPlotAxisFlags_NoHighlight;
     const ImPlotAxisFlags yAxisFlags = ImPlotAxisFlags_Lock | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoHighlight;
@@ -615,7 +618,20 @@ void GuiApp::renderRooflinePanel() {
         if (m_chartDomainFilter == DOMAIN_COMPUTE && fp32PerfVal > 0.0 && b.fullLabel != "FP32") {
             ImGui::Text("vs FP32 Vector:     %.2fx", b.perfVal / fp32PerfVal);
         }
-        ImGui::Text("Median Kernel Time: %.3f ms", b.medianMs);
+        ImGui::Text("Median Window Time: %.3f ms", b.medianMs);
+        if (b.res && !b.res->sample_durations_ms.empty()) {
+            double sum = 0.0;
+            for (double v : b.res->sample_durations_ms) sum += v;
+            double mean = sum / static_cast<double>(b.res->sample_durations_ms.size());
+            std::vector<double> sorted = b.res->sample_durations_ms;
+            std::sort(sorted.begin(), sorted.end());
+            const size_t n = sorted.size();
+            double medInv = (n % 2 == 1) ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+            double var = 0.0;
+            for (double v : sorted) { double d = v - mean; var += d * d; }
+            double cv = (n > 1 && mean > 0.0) ? (std::sqrt(var / static_cast<double>(n - 1)) / mean) * 100.0 : 0.0;
+            ImGui::Text("Per-Dispatch Med:   %.3f ms (CV %.1f%%)", medInv, cv);
+        }
         if (b.watts > 0.0) {
             ImGui::TextColored(c.warnColor, "Board Power Draw:   %.1f W", b.watts);
             if (!isLatencyDom && !b.effText.empty()) {
@@ -779,7 +795,9 @@ void GuiApp::renderEmpiricalRooflineView() {
 
     size_t memBoundCount = 0;
     size_t compBoundCount = 0;
+    size_t probeCount = 0;
     for (const auto& wp : rf.workloadPoints) {
+        if (wp.isProbe) probeCount++;
         if (wp.isMemoryBound) memBoundCount++;
         else compBoundCount++;
     }
@@ -794,7 +812,12 @@ void GuiApp::renderEmpiricalRooflineView() {
                            fitTextToPixelWidth((col0W < s(185.0f)) ? "VRAM CEILING" : "PRIMARY VRAM CEILING", col0W).c_str());
         pushBoldFont();
         if (vramGBps > 0.0) {
-            ImGui::TextColored(c.okColor, "%.2f GB/s", vramGBps);
+            if (rf.specVramGBps > 0.0) {
+                ImGui::TextColored(c.okColor, "%.1f GB/s (%.0f%% spec)",
+                                   vramGBps, (vramGBps / rf.specVramGBps) * 100.0);
+            } else {
+                ImGui::TextColored(c.okColor, "%.2f GB/s", vramGBps);
+            }
         } else {
             ImGui::TextColored(c.textMuted, "N/A (Run MemBW)");
         }
@@ -805,8 +828,15 @@ void GuiApp::renderEmpiricalRooflineView() {
         ImGui::TextColored(c.textMuted, "%s",
                            fitTextToPixelWidth((col1W < s(185.0f)) ? "PEAK COMPUTE" : "PEAK COMPUTE CEILING", col1W).c_str());
         pushBoldFont();
-        ImGui::TextColored(c.cyanAccent, "%s",
-                           fitTextToPixelWidth(peakComputeLabel, col1W).c_str());
+        if (fp32Gops > 0.0 && rf.specFp32Gops > 0.0) {
+            char fpBuf[64];
+            std::snprintf(fpBuf, sizeof(fpBuf), "FP32 %.0f%% spec | %s",
+                          (fp32Gops / rf.specFp32Gops) * 100.0, peakComputeLabel.c_str());
+            ImGui::TextColored(c.cyanAccent, "%s", fitTextToPixelWidth(fpBuf, col1W).c_str());
+        } else {
+            ImGui::TextColored(c.cyanAccent, "%s",
+                               fitTextToPixelWidth(peakComputeLabel, col1W).c_str());
+        }
         popBoldFont();
 
         ImGui::TableNextColumn();
@@ -827,10 +857,14 @@ void GuiApp::renderEmpiricalRooflineView() {
                            fitTextToPixelWidth((col3W < s(185.0f)) ? "BOTTLENECK" : "BOTTLENECK SPLIT", col3W).c_str());
         pushBoldFont();
         char splitBuf[64];
-        const char* splitFmt = (col3W < s(190.0f))
-            ? "%zu Mem | %zu Comp"
-            : "%zu Mem-Bound  |  %zu Compute-Bound";
-        std::snprintf(splitBuf, sizeof(splitBuf), splitFmt, memBoundCount, compBoundCount);
+        const char* splitFmt = (probeCount > 0)
+            ? "%zu Mem | %zu Comp (%zu OI)"
+            : ((col3W < s(190.0f)) ? "%zu Mem | %zu Comp" : "%zu Mem-Bound  |  %zu Compute-Bound");
+        if (probeCount > 0) {
+            std::snprintf(splitBuf, sizeof(splitBuf), splitFmt, memBoundCount, compBoundCount, probeCount);
+        } else {
+            std::snprintf(splitBuf, sizeof(splitBuf), splitFmt, memBoundCount, compBoundCount);
+        }
         ImGui::TextColored(c.textPrimary, "%s",
                            fitTextToPixelWidth(splitBuf, col3W).c_str());
         popBoldFont();
@@ -894,7 +928,7 @@ void GuiApp::renderEmpiricalRooflineView() {
         }
         ImPlot::SetupAxesLimits(xMin, xMax, yMin, yMax, axisCond);
         if (!tightHeight) {
-            ImPlot::SetupLegend(ImPlotLocation_SouthEast);
+            ImPlot::SetupLegend(ImPlotLocation_NorthWest);
         }
 
         auto drawLogLine = [](const char* label, double x0, double x1,
@@ -976,19 +1010,92 @@ void GuiApp::renderEmpiricalRooflineView() {
             }
         }
 
-        // 3. Workload Scatter Points (Memory-Bound vs Compute-Bound)
-        std::vector<double> memX, memY, compX, compY;
+        // 2b. Optional Spec Boost Peak Reference Lines (dashed) from DeviceDatabase
+        auto drawDashedLogLine = [](const char* label, double x0, double x1,
+                                    double slopeOrZero, double interceptGops,
+                                    const ImVec4& col) {
+            if (x0 <= 0.0 || x1 <= x0) return;
+            constexpr int kSegments = 20;
+            const double log0 = std::log10(x0);
+            const double log1 = std::log10(x1);
+            ImPlotSpec spec;
+            spec.LineColor = ImVec4(col.x, col.y, col.z, 0.70f);
+            spec.LineWeight = 1.6f;
+            for (int seg = 0; seg < kSegments; ++seg) {
+                const double t0 = static_cast<double>(seg) / static_cast<double>(kSegments);
+                const double t1 = (static_cast<double>(seg) + 0.55) / static_cast<double>(kSegments);
+                const double xa = std::pow(10.0, log0 + t0 * (log1 - log0));
+                const double xb = std::pow(10.0, log0 + t1 * (log1 - log0));
+                const double ya = (slopeOrZero > 0.0) ? (slopeOrZero * xa) : interceptGops;
+                const double yb = (slopeOrZero > 0.0) ? (slopeOrZero * xb) : interceptGops;
+                double xs[2] = {xa, xb};
+                double ys[2] = {ya, yb};
+                if (seg == 0 && label && label[0] != '\0') {
+                    ImPlot::PlotLine(label, xs, ys, 2, spec);
+                } else {
+                    ImPlotSpec noLeg = spec;
+                    noLeg.Flags = ImPlotItemFlags_NoLegend;
+                    ImPlot::PlotLine("##SpecDash", xs, ys, 2, noLeg);
+                }
+            }
+        };
+        if (rf.specVramGBps > 0.0) {
+            const double specRefGops = (rf.specFp32Gops > 0.0) ? rf.specFp32Gops : topRefGops;
+            const double xRidgeSpec = std::min(xMax, (specRefGops * 1.05) / rf.specVramGBps);
+            const double xStartSpec = std::max(xMin, yMin / rf.specVramGBps);
+            if (xRidgeSpec > xStartSpec) {
+                char lbl[80];
+                std::snprintf(lbl, sizeof(lbl), "Spec VRAM: %.0f GB/s", rf.specVramGBps);
+                drawDashedLogLine(lbl, xStartSpec, xRidgeSpec, rf.specVramGBps, 0.0, c.okColor);
+                legendItems.emplace_back(lbl, c.okColor);
+            }
+        }
+        if (rf.specFp32Gops > 0.0) {
+            const double bwRef = (rf.specVramGBps > 0.0) ? rf.specVramGBps : vramGBps;
+            const double xStartSpec = (bwRef > 0.0) ? std::max(xMin, rf.specFp32Gops / bwRef) : xMin;
+            if (xMax > xStartSpec) {
+                char lbl[80];
+                std::snprintf(lbl, sizeof(lbl), "Spec FP32: %.1f TFLOPS", rf.specFp32Tops);
+                drawDashedLogLine(lbl, xStartSpec, xMax, 0.0, rf.specFp32Gops, c.phosphorHi);
+                legendItems.emplace_back(lbl, c.phosphorHi);
+            }
+        }
+
+        // 3. Workload Scatter Points & Empirical OI Sweep Curve
+        std::vector<double> memX, memY, compX, compY, probeX, probeY;
+        std::vector<std::pair<double, double>> probePairs;
         std::vector<const RooflineWorkloadPoint*> allPts;
         for (const auto& wp : rf.workloadPoints) {
             if (wp.operationalIntensity <= 0.0 || wp.achievedGops <= 0.0) continue;
             allPts.push_back(&wp);
-            if (wp.isMemoryBound) {
+            if (wp.isProbe) {
+                probePairs.emplace_back(wp.operationalIntensity, wp.achievedGops);
+            } else if (wp.isMemoryBound) {
                 memX.push_back(wp.operationalIntensity);
                 memY.push_back(wp.achievedGops);
             } else {
                 compX.push_back(wp.operationalIntensity);
                 compY.push_back(wp.achievedGops);
             }
+        }
+        if (!probePairs.empty()) {
+            std::sort(probePairs.begin(), probePairs.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            probeX.reserve(probePairs.size());
+            probeY.reserve(probePairs.size());
+            for (const auto& pp : probePairs) {
+                probeX.push_back(pp.first);
+                probeY.push_back(pp.second);
+            }
+            ImPlotSpec spec;
+            spec.LineColor = c.errColor;
+            spec.LineWeight = 2.2f;
+            spec.Marker = ImPlotMarker_Square;
+            spec.MarkerSize = 5.0f;
+            spec.MarkerLineColor = c.errColor;
+            spec.MarkerFillColor = c.errColor;
+            ImPlot::PlotLine("OI Sweep Curve", probeX.data(), probeY.data(),
+                             static_cast<int>(probeX.size()), spec);
         }
         if (!memX.empty()) {
             ImPlotSpec spec;
@@ -1033,11 +1140,15 @@ void GuiApp::renderEmpiricalRooflineView() {
                 ImGui::Separator();
                 ImGui::Text("Target Ceiling:        %s", hovered->targetCeilingName.c_str());
                 ImGui::Text("Operational Intensity: %.2f OP/Byte", hovered->operationalIntensity);
-                ImGui::Text("Achieved Performance:  %.2f TFLOPS/TOPS (%.0f GOPS)",
-                            hovered->achievedGops / 1000.0, hovered->achievedGops);
-                if (hovered->rooflineBoundGops > 0.0) {
-                    ImGui::Text("Roofline Bound:        %.2f TFLOPS/TOPS (%.1f%%)",
-                                hovered->rooflineBoundGops / 1000.0, hovered->attainmentPct);
+                ImGui::Text("Achieved Performance:  %.2f %s (%.0f GOPS)",
+                            hovered->achievedGops / 1000.0, hovered->metric.c_str(), hovered->achievedGops);
+                if (hovered->isSelfCeiling) {
+                    ImGui::TextColored(c.textSecondary, "Attainment:            CEILING (defines empirical roof)");
+                } else if (hovered->rooflineBoundGops > 0.0) {
+                    const char* basisLbl = (hovered->attainmentBasis == "spec") ? " spec boost" : " measured roof";
+                    ImGui::Text("Roofline Bound:        %.2f %s (%.1f%%%s)",
+                                hovered->rooflineBoundGops / 1000.0, hovered->metric.c_str(),
+                                hovered->attainmentPct, basisLbl);
                 }
                 ImGui::TextColored(hovered->isMemoryBound ? c.warnColor : c.okColor,
                                    "Classification:        %s",
@@ -1101,9 +1212,15 @@ void GuiApp::renderEmpiricalRooflineView() {
 
                 ImGui::TableSetColumnIndex(4);
                 pushMonoFont();
-                if (wp.rooflineBoundGops > 0.0) {
-                    ImGui::TextColored(wp.attainmentPct >= 80.0 ? c.okColor : c.warnColor,
-                                       "%.1f%%", wp.attainmentPct);
+                if (wp.isSelfCeiling) {
+                    ImGui::TextColored(c.textSecondary, "CEILING");
+                } else if (wp.rooflineBoundGops > 0.0) {
+                    ImVec4 attCol = (wp.attainmentPct >= 80.0) ? c.okColor : c.warnColor;
+                    if (wp.attainmentBasis == "spec") {
+                        ImGui::TextColored(attCol, "%.1f%% spec", wp.attainmentPct);
+                    } else {
+                        ImGui::TextColored(attCol, "%.1f%%", wp.attainmentPct);
+                    }
                 } else {
                     ImGui::TextColored(c.textMuted, "—");
                 }

@@ -1,4 +1,5 @@
 #include "core/RooflineModel.h"
+#include "core/DeviceDatabase.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -14,6 +15,13 @@ std::string toLowerCopy(const std::string &s) {
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
+}
+
+bool isRooflineSweepPoint(const ResultData &r) {
+  const std::string lowName = toLowerCopy(r.benchmarkName);
+  const std::string lowSub = toLowerCopy(r.subcategory);
+  return lowName.find("roofline sweep") != std::string::npos ||
+         lowSub.find("roofline sweep") != std::string::npos;
 }
 } // namespace
 
@@ -44,65 +52,50 @@ double DeviceRoofline::highestComputeGops() const {
 }
 
 double RooflineModel::inferOperationalIntensity(const ResultData &r) {
-  if ((r.metric == "TFLOPS" || r.metric == "TOPS") &&
-      r.hasPerfQueryTelemetry && r.perfCounters.vramReadBytes > 0 &&
-      r.operations > 0) {
-    const double empiricalOi = static_cast<double>(r.operations) /
-                               static_cast<double>(r.perfCounters.vramReadBytes);
+  if (r.metric == "GB/s" || r.metric == "TB/s") {
+    return 0.0;
+  }
+
+  // 1. Prefer empirical hardware-counter OI when the driver reports FULL
+  //    bidirectional DRAM traffic (both read and write bytes). On drivers that
+  //    only expose VRAM read bytes (e.g. RADV), read-only counters undercount
+  //    R/W streaming kernels by 2x and produce spurious peaks on register-bound
+  //    compute kernels—so prefer the benchmark's exact analytical OI in that case.
+  const uint64_t totalBytes =
+      r.perfCounters.vramReadBytes + r.perfCounters.vramWriteBytes;
+  const bool hasFullPerfOi =
+      (r.metric == "TFLOPS" || r.metric == "TOPS" ||
+       r.metric == "GFLOPS" || r.metric == "GOPS") &&
+      r.hasPerfQueryTelemetry && r.operations > 0 && r.invocations > 0 &&
+      r.perfCounters.vramReadBytes > 0 && r.perfCounters.vramWriteBytes > 0;
+  if (hasFullPerfOi) {
+    const double singleRunOps =
+        static_cast<double>(r.operations) / static_cast<double>(r.invocations);
+    const double empiricalOi = singleRunOps / static_cast<double>(totalBytes);
     if (std::isfinite(empiricalOi) && empiricalOi > 0.0) {
       return empiricalOi;
     }
   }
 
+  // 2. Trust the benchmark's own dynamically computed operational intensity.
   if (r.operationalIntensity > 0.0 && std::isfinite(r.operationalIntensity)) {
     return r.operationalIntensity;
   }
 
-  const std::string lowName = toLowerCopy(r.benchmarkName);
-  const std::string lowSub = toLowerCopy(r.subcategory);
-
-  if (r.metric == "GB/s") {
-    return 0.0;
-  }
-
-  if (r.metric != "TFLOPS" && r.metric != "TOPS") {
-    return 0.0;
-  }
-
-  // Matrix / Tensor / Cooperative Vector workloads
-  const bool isMatrix = (lowName.find("matrix") != std::string::npos) ||
-                        (lowName.find("fp8") != std::string::npos) ||
-                        (lowName.find("mxfp6") != std::string::npos) ||
-                        (lowName.find("mxfp4") != std::string::npos) ||
-                        (lowName.find("fp6") != std::string::npos) ||
-                        (lowName.find("fp4") != std::string::npos) ||
-                        (lowName.find("int4") != std::string::npos) ||
-                        (lowName.find("sparse") != std::string::npos) ||
-                        (lowName.find("coop") != std::string::npos);
-  if (isMatrix) {
-    if (lowName.find("sparse") != std::string::npos) return 322639.0;
-    if (lowName.find("fp4") != std::string::npos || lowName.find("int4") != std::string::npos)
-      return 209715.0;
-    if (lowName.find("fp6") != std::string::npos) return 190650.0;
-    if (lowName.find("fp8") != std::string::npos ||
-        (lowName.find("int8") != std::string::npos &&
-         lowName.find("coop") == std::string::npos)) {
-      return 174763.0;
+  // 3. Fallback to read-only counter OI only when no analytical OI is provided.
+  if ((r.metric == "TFLOPS" || r.metric == "TOPS" ||
+       r.metric == "GFLOPS" || r.metric == "GOPS") &&
+      r.hasPerfQueryTelemetry && r.operations > 0 && r.invocations > 0 &&
+      totalBytes > 0) {
+    const double singleRunOps =
+        static_cast<double>(r.operations) / static_cast<double>(r.invocations);
+    const double empiricalOi = singleRunOps / static_cast<double>(totalBytes);
+    if (std::isfinite(empiricalOi) && empiricalOi > 0.0) {
+      return empiricalOi;
     }
-    if (lowName.find("coop") != std::string::npos || lowName.find("neural") != std::string::npos) {
-      return (lowName.find("int8") != std::string::npos) ? 341.33 : 227.56;
-    }
-    return 131072.0;
   }
 
-  // Vector ALU FMA loops
-  if (lowName.find("fp64") != std::string::npos) return 256.0;
-  if (lowName.find("dual-issue") != std::string::npos) return 262144.0;
-  if (lowName.find("fp16") != std::string::npos || lowName.find("bf16") != std::string::npos)
-    return 524288.0;
-  if (lowName.find("int8") != std::string::npos) return 131072.0;
-  if (lowName.find("fp32") != std::string::npos) return 524288.0;
-
+  // Never fabricate operational intensity from hardcoded name guesses.
   return 0.0;
 }
 
@@ -136,6 +129,19 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
     dr.backendName = key.backend;
     dr.deviceName = key.device;
     dr.deviceIndex = key.devIdx;
+
+    for (const ResultData *rp : group) {
+      if (dr.vendorId == 0 && rp->vendorId != 0) dr.vendorId = rp->vendorId;
+      if (dr.deviceId == 0 && rp->deviceId != 0) dr.deviceId = rp->deviceId;
+    }
+    const auto &hwProf = DeviceDatabase::lookup(dr.vendorId, dr.deviceId, dr.deviceName);
+    if (hwProf.archFamily != "Generic") {
+      dr.specArchName = hwProf.archName;
+      dr.specFp32Basis = hwProf.fp32PeakBasis.empty() ? "Boost Peak" : hwProf.fp32PeakBasis;
+      dr.specVramGBps = hwProf.theoreticalBandwidthGBps;
+      dr.specFp32Tops = hwProf.theoreticalFp32Tflops;
+      dr.specFp32Gops = hwProf.theoreticalFp32Tflops * 1000.0;
+    }
 
     struct PeakTrack {
       double val = 0.0;
@@ -186,7 +192,16 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
                    lowName.find("rebar") != std::string::npos) {
           updatePeak(bwPcie, val, r.benchmarkName);
         }
-      } else if (r.metric == "TFLOPS" || r.metric == "TOPS") {
+      } else if (r.metric == "TFLOPS" || r.metric == "TOPS" ||
+                 r.metric == "GFLOPS" || r.metric == "GOPS") {
+        // Empirical Roofline Sweep points are measurement probes plotted *against*
+        // the ceilings, never used to define the ceilings themselves.
+        if (isRooflineSweepPoint(r)) {
+          continue;
+        }
+        const double valTops = (r.metric == "GFLOPS" || r.metric == "GOPS") ? (val / 1000.0) : val;
+        const std::string normMetric = (r.metric == "GFLOPS") ? "TFLOPS"
+                                     : (r.metric == "GOPS" ? "TOPS" : r.metric);
         const bool isSparse = (lowName.find("sparse") != std::string::npos);
         const bool isMat = (lowName.find("matrix") != std::string::npos) ||
                            (lowName.find("fp8") != std::string::npos) ||
@@ -198,30 +213,30 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
                            isSparse;
 
         if (lowName.find("fp64") != std::string::npos) {
-          updatePeak(cFp64, val, r.benchmarkName, r.metric);
+          updatePeak(cFp64, valTops, r.benchmarkName, normMetric);
         } else if (!isMat && (lowName.find("fp32") != std::string::npos ||
                               lowName.find("dual-issue") != std::string::npos)) {
           if (lowName.find("int32") == std::string::npos) {
-            updatePeak(cFp32, val, r.benchmarkName, "TFLOPS");
+            updatePeak(cFp32, valTops, r.benchmarkName, "TFLOPS");
           }
         } else if (!isMat && lowName.find("fp16") != std::string::npos) {
-          updatePeak(cFp16Vec, val, r.benchmarkName, r.metric);
+          updatePeak(cFp16Vec, valTops, r.benchmarkName, normMetric);
         } else if (!isMat && lowName.find("bf16") != std::string::npos && !r.isEmulated) {
-          updatePeak(cBf16Vec, val, r.benchmarkName, r.metric);
+          updatePeak(cBf16Vec, valTops, r.benchmarkName, normMetric);
         } else if (!isMat && lowName.find("int8") != std::string::npos) {
-          updatePeak(cInt8Vec, val, r.benchmarkName, r.metric);
+          updatePeak(cInt8Vec, valTops, r.benchmarkName, normMetric);
         } else if (isSparse) {
-          updatePeak(cSparseMat, val, r.benchmarkName, r.metric);
+          updatePeak(cSparseMat, valTops, r.benchmarkName, normMetric);
         } else if (isMat && (lowName.find("fp6") != std::string::npos ||
                              lowName.find("fp4") != std::string::npos ||
                              lowName.find("int4") != std::string::npos)) {
-          updatePeak(cLowPrecMat, val, r.benchmarkName, r.metric);
+          updatePeak(cLowPrecMat, valTops, r.benchmarkName, normMetric);
         } else if (isMat && (lowName.find("fp8") != std::string::npos ||
                              lowName.find("int8") != std::string::npos)) {
-          updatePeak(cFp8Int8Mat, val, r.benchmarkName, r.metric);
+          updatePeak(cFp8Int8Mat, valTops, r.benchmarkName, normMetric);
         } else if (isMat && (lowName.find("fp16") != std::string::npos ||
                              lowName.find("bf16") != std::string::npos)) {
-          updatePeak(cFp16Mat, val, r.benchmarkName, r.metric);
+          updatePeak(cFp16Mat, valTops, r.benchmarkName, normMetric);
         }
       }
     }
@@ -273,11 +288,13 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
     const double refBwGBps =
         bwVram.val > 0.0
             ? bwVram.val
-            : (!dr.bandwidthCeilings.empty()
-                   ? dr.bandwidthCeilings.front().bandwidthGBps
-                   : 0.0);
+            : (dr.specVramGBps > 0.0
+                   ? dr.specVramGBps
+                   : (!dr.bandwidthCeilings.empty()
+                          ? dr.bandwidthCeilings.front().bandwidthGBps
+                          : 0.0));
 
-    // Map executed compute workloads onto Roofline points (bandwidth benchmarks define ceilings only)
+    // Map executed compute & roofline-sweep workloads onto Roofline points.
     for (const ResultData *rp : group) {
       const ResultData &r = *rp;
       if (r.metric == "GB/s" || r.metric == "TB/s") continue;
@@ -290,11 +307,14 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
       RooflineWorkloadPoint wp;
       wp.label = r.benchmarkName;
       wp.subcategory = r.subcategory;
-      wp.metric = r.metric;
+      wp.isProbe = isRooflineSweepPoint(r);
+      wp.metric = (r.metric == "GFLOPS") ? "TFLOPS"
+                : (r.metric == "GOPS" ? "TOPS" : r.metric);
       wp.operationalIntensity = oi;
 
       const std::string lowName = toLowerCopy(r.benchmarkName);
-      wp.isMatrix = (lowName.find("matrix") != std::string::npos) ||
+      wp.isMatrix = !wp.isProbe && (
+                    (lowName.find("matrix") != std::string::npos) ||
                     (lowName.find("fp8") != std::string::npos) ||
                     (lowName.find("mxfp6") != std::string::npos) ||
                     (lowName.find("mxfp4") != std::string::npos) ||
@@ -302,25 +322,32 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
                     (lowName.find("fp4") != std::string::npos) ||
                     (lowName.find("int4") != std::string::npos) ||
                     (lowName.find("sparse") != std::string::npos) ||
-                    (lowName.find("coop") != std::string::npos);
+                    (lowName.find("coop") != std::string::npos));
 
-      wp.achievedGops = val * 1000.0;
+      wp.achievedGops = (r.metric == "GFLOPS" || r.metric == "GOPS") ? val : (val * 1000.0);
 
       // Match applicable compute ceiling
       double targetCompGops = dr.highestComputeGops();
+      std::string ceilingSrcLabel;
       wp.targetCeilingName = "Peak Compute";
       auto selectCeiling = [&](const char *cname) {
         for (const auto &cc : dr.computeCeilings) {
           if (cc.name == cname && cc.peakGops > 0.0) {
             targetCompGops = cc.peakGops;
             wp.targetCeilingName = cc.name;
+            ceilingSrcLabel = cc.sourceLabel;
             return true;
           }
         }
         return false;
       };
 
-      if (lowName.find("fp64") != std::string::npos) {
+      if (wp.isProbe) {
+        if (!selectCeiling("FP32 Vector") && dr.specFp32Gops > 0.0) {
+          targetCompGops = dr.specFp32Gops;
+          wp.targetCeilingName = "FP32 Spec Peak";
+        }
+      } else if (lowName.find("fp64") != std::string::npos) {
         selectCeiling("FP64 Vector");
       } else if (wp.isMatrix) {
         if (lowName.find("sparse") != std::string::npos) {
@@ -376,25 +403,42 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
         applicableBwGBps = bwL3.val;
       }
 
+      const bool definesOwnCeiling = (!wp.isProbe && !ceilingSrcLabel.empty() &&
+                                      wp.label == ceilingSrcLabel);
+
       if (applicableBwGBps > 0.0 && targetCompGops > 0.0) {
         const double memBoundGops = oi * applicableBwGBps;
         wp.isMemoryBound = (memBoundGops < targetCompGops);
         wp.rooflineBoundGops = std::min(targetCompGops, memBoundGops);
-        if (wp.rooflineBoundGops > 0.0) {
-          wp.attainmentPct =
-              std::min(100.0, (wp.achievedGops / wp.rooflineBoundGops) * 100.0);
-        }
       } else if (targetCompGops > 0.0) {
-        wp.isMemoryBound = (r.metric == "GB/s");
+        wp.isMemoryBound = false;
         wp.rooflineBoundGops = targetCompGops;
-        wp.attainmentPct =
-            std::min(100.0, (wp.achievedGops / targetCompGops) * 100.0);
+      }
+
+      // Honest attainment attribution: never report a tautological 100.0% for a
+      // benchmark compared strictly against itself.
+      if (definesOwnCeiling) {
+        if (wp.targetCeilingName == "FP32 Vector" && dr.specFp32Gops > 0.0) {
+          wp.rooflineBoundGops = dr.specFp32Gops;
+          wp.attainmentPct = (wp.achievedGops / dr.specFp32Gops) * 100.0;
+          wp.attainmentBasis = "spec";
+        } else {
+          wp.isSelfCeiling = true;
+          wp.attainmentPct = 0.0;
+          wp.attainmentBasis = "self";
+        }
+      } else if (wp.rooflineBoundGops > 0.0) {
+        wp.attainmentPct = (wp.achievedGops / wp.rooflineBoundGops) * 100.0;
+        wp.attainmentBasis = (wp.targetCeilingName == "FP32 Spec Peak") ? "spec" : "measured";
+      } else {
+        wp.attainmentBasis = "none";
       }
 
       dr.workloadPoints.push_back(wp);
     }
 
-    if (!dr.bandwidthCeilings.empty() || !dr.computeCeilings.empty()) {
+    if (!dr.bandwidthCeilings.empty() || !dr.computeCeilings.empty() ||
+        dr.specVramGBps > 0.0 || dr.specFp32Gops > 0.0) {
       out.push_back(std::move(dr));
     }
   }
@@ -404,7 +448,7 @@ RooflineModel::analyze(const std::vector<ResultData> &results) {
 void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
   if (rooflines.empty()) {
     std::cout << "\n[Empirical Roofline] Insufficient bandwidth/compute measurements "
-                 "to construct roofline (run -b memory,cache,compute).\n";
+                 "to construct roofline (run -b memory,cache,compute,rooflinesweep).\n";
     return;
   }
 
@@ -412,6 +456,17 @@ void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
     std::cout << "\n========================================================================================\n";
     std::cout << "  EMPIRICAL ROOFLINE MODEL: " << dr.deviceName << " ["
               << dr.backendName << "]\n";
+    if (!dr.specArchName.empty() && (dr.specVramGBps > 0.0 || dr.specFp32Tops > 0.0)) {
+      std::cout << "  Spec Reference (" << dr.specArchName << ", " << dr.specFp32Basis << "): ";
+      if (dr.specVramGBps > 0.0) {
+        std::cout << std::fixed << std::setprecision(1) << dr.specVramGBps << " GB/s VRAM";
+      }
+      if (dr.specFp32Tops > 0.0) {
+        if (dr.specVramGBps > 0.0) std::cout << "  |  ";
+        std::cout << std::fixed << std::setprecision(2) << dr.specFp32Tops << " TFLOPS FP32";
+      }
+      std::cout << "\n";
+    }
     std::cout << "========================================================================================\n";
 
     if (!dr.bandwidthCeilings.empty()) {
@@ -419,8 +474,12 @@ void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
       for (const auto &bw : dr.bandwidthCeilings) {
         std::cout << "    - " << std::left << std::setw(8) << bw.level << ": "
                   << std::right << std::setw(10) << std::fixed
-                  << std::setprecision(2) << bw.bandwidthGBps << " GB/s  ("
-                  << bw.sourceLabel << ")\n";
+                  << std::setprecision(2) << bw.bandwidthGBps << " GB/s";
+        if (bw.level == "VRAM" && dr.specVramGBps > 0.0) {
+          std::cout << "  (" << std::setprecision(1)
+                    << (bw.bandwidthGBps / dr.specVramGBps) * 100.0 << "% of spec)";
+        }
+        std::cout << "  (" << bw.sourceLabel << ")\n";
       }
     }
 
@@ -430,7 +489,12 @@ void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
         std::cout << "    - " << std::left << std::setw(28) << cc.name << ": "
                   << std::right << std::setw(9) << std::fixed
                   << std::setprecision(2) << cc.peakTops << " " << std::left
-                  << std::setw(6) << cc.metric << " (" << cc.sourceLabel << ")\n";
+                  << std::setw(6) << cc.metric;
+        if (cc.name == "FP32 Vector" && dr.specFp32Tops > 0.0) {
+          std::cout << " (" << std::setprecision(1)
+                    << (cc.peakTops / dr.specFp32Tops) * 100.0 << "% of spec)";
+        }
+        std::cout << " (" << cc.sourceLabel << ")\n";
       }
     }
 
@@ -449,13 +513,13 @@ void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
     }
 
     if (!dr.workloadPoints.empty()) {
-      std::cout << "\n  Workload Roofline Placement:\n";
+      std::cout << "\n  Workload Roofline Placement (CEILING = defines empirical roof; %spec = vs DeviceDatabase):\n";
       std::cout << "    " << std::left << std::setw(36) << "Workload"
                 << std::right << std::setw(12) << "OI (OP/B)"
                 << std::setw(14) << "Achieved"
                 << "   " << std::left << std::setw(14) << "Regime"
-                << std::right << std::setw(10) << "Roof Eff\n";
-      std::cout << "    ----------------------------------------------------------------------------------------\n";
+                << std::right << std::setw(12) << "Attainment\n";
+      std::cout << "    ------------------------------------------------------------------------------------------\n";
       for (const auto &wp : dr.workloadPoints) {
         std::ostringstream ach;
         if (wp.achievedGops >= 1000.0) {
@@ -473,11 +537,15 @@ void RooflineModel::printReport(const std::vector<DeviceRoofline> &rooflines) {
                   << std::setw(14) << ach.str() << "   " << std::left
                   << std::setw(14)
                   << (wp.isMemoryBound ? "Memory-Bound" : "Compute-Bound");
-        if (wp.attainmentPct > 0.0) {
-          std::cout << std::right << std::setw(8) << std::fixed
-                    << std::setprecision(1) << wp.attainmentPct << "%\n";
+        if (wp.isSelfCeiling) {
+          std::cout << std::right << std::setw(11) << "CEILING\n";
+        } else if (wp.attainmentPct > 0.0) {
+          std::ostringstream att;
+          att << std::fixed << std::setprecision(1) << wp.attainmentPct << "%"
+              << (wp.attainmentBasis == "spec" ? " spec" : "");
+          std::cout << std::right << std::setw(11) << att.str() << "\n";
         } else {
-          std::cout << std::right << std::setw(9) << "-\n";
+          std::cout << std::right << std::setw(11) << "-\n";
         }
       }
     }

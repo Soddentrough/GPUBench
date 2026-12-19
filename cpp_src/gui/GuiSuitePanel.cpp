@@ -918,7 +918,10 @@ void GuiApp::renderBenchmarkSuitePanel() {
                         }
                         bool rowDisabled = isRunning || !itm.isSupported;
                         if (rowDisabled) ImGui::BeginDisabled();
-                        if (hardwareArmToggle("##ArmSlot", &itm.selected, c, m_uiScale)) {
+                        if (!itm.isSupported) {
+                            bool unsupDisplay = false;
+                            hardwareArmToggle("##ArmSlot", &unsupDisplay, c, m_uiScale);
+                        } else if (hardwareArmToggle("##ArmSlot", &itm.selected, c, m_uiScale)) {
                             syncSelectionFlags(m_categories);
                         }
                         if (rowDisabled) ImGui::EndDisabled();

@@ -148,8 +148,8 @@ inline BringUpColors getBringUpColors(BringUpPalette p) {
         c.phosphorDim   = rgbaHex(0x7D4F00);
         c.phosphorGlow  = rgbaHex(0xFFB000, 0.16f);
         c.textPrimary   = rgbaHex(0xECE6D6);
-        c.textSecondary = rgbaHex(0xB3AB96);
-        c.textMuted     = rgbaHex(0x767468);
+        c.textSecondary = rgbaHex(0xB8B09B);
+        c.textMuted     = rgbaHex(0x948E7E);
         c.textInverse   = rgbaHex(0x080908);
         c.okColor       = rgbaHex(0x48E08A);
         c.warnColor     = rgbaHex(0xFFC038);

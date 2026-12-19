@@ -33,18 +33,29 @@ struct RooflineWorkloadPoint {
   std::string subcategory;
   std::string metric;
   std::string targetCeilingName;
+  std::string attainmentBasis;       // "spec", "measured", "self", or "none"
   double operationalIntensity = 0.0; // FLOP/Byte or OP/Byte
   double achievedGops = 0.0;         // GFLOPS or GOPS
   double rooflineBoundGops = 0.0;    // min(ceilingGops, OI * vramGBps)
-  double attainmentPct = 0.0;        // achievedGops / rooflineBoundGops * 100
+  double attainmentPct = 0.0;        // achievedGops / bound * 100 (uncapped; 0 for "self")
   bool isMemoryBound = false;
   bool isMatrix = false;
+  bool isSelfCeiling = false;
+  bool isProbe = false;              // True for Roofline Sweep OI curve points
 };
 
 struct DeviceRoofline {
   std::string deviceName;
   std::string backendName;
   uint32_t deviceIndex = 0;
+  uint32_t vendorId = 0;
+  uint32_t deviceId = 0;
+  // Published / spec boost reference peaks from DeviceDatabase (0 if unavailable)
+  std::string specArchName;
+  std::string specFp32Basis;
+  double specVramGBps = 0.0;
+  double specFp32Tops = 0.0;
+  double specFp32Gops = 0.0;
   std::vector<RooflineBandwidthCeiling> bandwidthCeilings;
   std::vector<RooflineComputeCeiling> computeCeilings;
   std::vector<RooflineRidgePoint> ridgePoints;

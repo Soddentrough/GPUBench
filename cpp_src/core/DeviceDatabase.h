@@ -22,6 +22,8 @@ struct HardwareProfile {
   double theoreticalBoxGis = 0.0;
   double theoreticalBandwidthGBps = 0.0;
   std::string memoryType;
+  std::string fp32PeakBasis; // e.g., "Boost Peak (Dual-Issue)" or "Boost Peak"
+  std::string rtPeakBasis;   // e.g., "RDNA BVH4/8 4:1 Box/Tri Ratio" or "Tri-only (Box unverified)"
 };
 
 class DeviceDatabase {

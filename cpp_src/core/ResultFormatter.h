@@ -13,6 +13,7 @@ struct ResultData {
   std::string subcategory; // e.g., "Bandwidth", "Latency", "FP32"
   std::string metric;
   uint64_t operations;
+  uint64_t invocations = 1;
   double time_ms;
   // Multi-sample statistical distribution metrics (Optimization O-3)
   double min_time_ms = 0.0;

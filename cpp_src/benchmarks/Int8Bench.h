@@ -151,9 +151,14 @@ public:
     return e;
   }
   double GetOperationalIntensity(uint32_t config_idx = 0) const override {
-    // Config 0 (int8.comp): 16384 * 64 ops (1,048,576 IOPs) / (4 B read + 4 B write = 8 B) = 131,072.0 OP/B
-    // Config 1 (coop_matrix_int8.comp): 32768 * 8192 IOPs / (256 B A + 256 B B + 1024 B C = 1536 B) = 174,762.67 OP/B
-    return (config_idx == 0u) ? 131072.0 : ((32768.0 * 8192.0) / 1536.0);
+    if (config_idx == 0u) {
+      // int8.comp: 16384 * 64 ops / (4 B read + 4 B write = 8 B) = 131,072.0 OP/B
+      return (16384.0 * 64.0) / 8.0;
+    }
+    const double iops = 32768.0 * (2.0 * tileM * tileN * tileK);
+    const double bytes = static_cast<double>(tileM * tileK + tileK * tileN) * 1.0 +
+                         static_cast<double>(tileM * tileN) * 4.0;
+    return (bytes > 0.0) ? (iops / bytes) : 0.0;
   }
 
 private:

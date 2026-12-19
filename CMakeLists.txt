@@ -497,6 +497,7 @@ set(LIB_SOURCES
     cpp_src/benchmarks/AsyncOverlapBench.cpp
     cpp_src/benchmarks/SparseMatrixBench.cpp
     cpp_src/benchmarks/CoopVectorBench.cpp
+    cpp_src/benchmarks/RooflineSweepBench.cpp
     cpp_src/benchmarks/RayOMMBench.cpp
     cpp_src/benchmarks/PixelFillRateBench.cpp
     cpp_src/benchmarks/RayIntersectBench.cpp

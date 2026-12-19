@@ -595,7 +595,8 @@ void ResultFormatter::print() {
   std::cout << std::endl;
   for (uint32_t devIdx : deviceIndices) {
     std::string reportTitle = " GPUBench Hierarchical Benchmark Report ";
-    size_t dashCount = (cardBoxWidth > reportTitle.length() + 3) ? (cardBoxWidth - 3 - reportTitle.length()) : 10;
+    size_t reportTitleVis = visualLength(reportTitle);
+    size_t dashCount = (cardBoxWidth > reportTitleVis + 3) ? (cardBoxWidth - 3 - reportTitleVis) : 10;
 
     std::cout << BOLD << CYAN << "  ╭─" << RESET << BOLD << reportTitle << RESET
               << BOLD << CYAN << repeatUtf8("─", dashCount) << "╮" << RESET << "\n";
@@ -682,8 +683,9 @@ void ResultFormatter::print() {
 
       for (const auto &subcat : sortedSubcats) {
         std::string title = " " + subcat.name + " ";
-        size_t subcatDashCount = (cardBoxWidth > title.length() + 3)
-                                     ? (cardBoxWidth - 3 - title.length())
+        size_t titleVis = visualLength(title);
+        size_t subcatDashCount = (cardBoxWidth > titleVis + 3)
+                                     ? (cardBoxWidth - 3 - titleVis)
                                      : 10;
 
         // Top Border
@@ -1245,8 +1247,9 @@ void ResultFormatter::print() {
       (maxRayRate > 0.0 || (showPower && hasAnyPower) || gpuIndirect10Us > 0.0 || gpuMbDgcUs > 0.0)) {
     std::cout << "\n";
     std::string cardTitle = " Executive Performance Summary & Architectural Takeaways ";
-    size_t dashCount = (cardBoxWidth > cardTitle.length() + 3)
-                           ? (cardBoxWidth - 3 - cardTitle.length())
+    size_t cardTitleVis = visualLength(cardTitle);
+    size_t dashCount = (cardBoxWidth > cardTitleVis + 3)
+                           ? (cardBoxWidth - 3 - cardTitleVis)
                            : 10;
 
     std::cout << BOLD << CYAN << "  ╭─" << RESET << BOLD << cardTitle << RESET
@@ -1429,22 +1432,29 @@ void ResultFormatter::print() {
         double rVal = computeParityVal(roc);
         if (vVal > 0.0 && rVal > 0.0) {
           bool lowerIsBetter = (v.metric == "us" || v.metric == "ns");
-          double deltaPct = lowerIsBetter ? (((rVal - vVal) / rVal) * 100.0)
-                                          : (((vVal - rVal) / vVal) * 100.0);
+          bool vulkanFaster = lowerIsBetter ? (vVal < rVal) : (vVal > rVal);
+          double faster = vulkanFaster ? (lowerIsBetter ? rVal : vVal) : (lowerIsBetter ? vVal : rVal);
+          double slower = vulkanFaster ? (lowerIsBetter ? vVal : rVal) : (lowerIsBetter ? rVal : vVal);
+          double leadPct = (slower > 0.0) ? (((faster - slower) / slower) * 100.0) : 0.0;
           std::cout << BOLD << CYAN << "  │ " << RESET << " • " << BOLD << "Parity Delta: " << RESET;
-          if (std::abs(deltaPct) < 3.0) {
-            std::cout << GREEN << "Within " << formatDouble(std::abs(deltaPct), 1) << "% (Full Parity)" << RESET << "\n";
+          if (std::abs(leadPct) < 3.0) {
+            std::cout << GREEN << "Within " << formatDouble(std::abs(leadPct), 1) << "% (Full Parity)" << RESET << "\n";
           } else {
-            std::cout << YELLOW << (deltaPct > 0 ? "Vulkan +" : "ROCm +") << formatDouble(std::abs(deltaPct), 1) << "% delta" << RESET;
+            std::cout << YELLOW << (vulkanFaster ? "Vulkan +" : "ROCm +") << formatDouble(std::abs(leadPct), 1) << "% faster" << RESET;
             if (v.hasRegisterTelemetry && roc.hasRegisterTelemetry) {
-              if (v.vgprCount != roc.vgprCount) {
+              if (v.maxWavesPerSimd > 0 && roc.maxWavesPerSimd > 0 && v.maxWavesPerSimd != roc.maxWavesPerSimd) {
                 const std::string vCompiler = !v.compilerTarget.empty() ? v.compilerTarget : v.backendName;
                 const std::string rCompiler = !roc.compilerTarget.empty() ? roc.compilerTarget : roc.backendName;
-                std::cout << " — attributed to compiler register allocation (" << vCompiler << " "
-                          << v.vgprCount << " VGPRs vs " << rCompiler << " " << roc.vgprCount << " VGPRs; "
-                          << v.maxWavesPerSimd << " vs " << roc.maxWavesPerSimd << " waves/SIMD occupancy)";
+                std::cout << " — occupancy difference (" << vCompiler << " "
+                          << v.vgprCount << " VGPRs / " << v.maxWavesPerSimd << "w vs " << rCompiler << " "
+                          << roc.vgprCount << " VGPRs / " << roc.maxWavesPerSimd << "w per SIMD)";
+              } else if (v.vgprCount != roc.vgprCount) {
+                const std::string vCompiler = !v.compilerTarget.empty() ? v.compilerTarget : v.backendName;
+                const std::string rCompiler = !roc.compilerTarget.empty() ? roc.compilerTarget : roc.backendName;
+                std::cout << " — same occupancy, different reg usage (" << vCompiler << " "
+                          << v.vgprCount << " VGPRs vs " << rCompiler << " " << roc.vgprCount << " VGPRs; check wave size / scheduling)";
               } else {
-                std::cout << " — equal register allocation (" << v.vgprCount << " VGPRs); attributed to instruction scheduling / dual-issue packing";
+                std::cout << " — equal register allocation (" << v.vgprCount << " VGPRs); check wave size, instruction scheduling, or clocks";
               }
             }
             std::cout << "\n";
@@ -1537,7 +1547,8 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
   std::string reportTitle = (N == 2)
       ? " GPUBench Side-by-Side Comparative Benchmark Report "
       : " GPUBench Multi-Device Comparative Benchmark Report (" + std::to_string(N) + " GPUs) ";
-  size_t dashCount = (cardBoxWidth > reportTitle.length() + 3) ? (cardBoxWidth - 3 - reportTitle.length()) : 10;
+  size_t reportTitleVis = visualLength(reportTitle);
+  size_t dashCount = (cardBoxWidth > reportTitleVis + 3) ? (cardBoxWidth - 3 - reportTitleVis) : 10;
 
   std::cout << BOLD << CYAN << "  ╭─" << RESET << BOLD << reportTitle << RESET
             << BOLD << CYAN << repeatUtf8("─", dashCount) << "╮" << RESET << "\n";
@@ -1561,7 +1572,31 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
     std::string lbl = "Run (" + std::string(1, letter) + ") : ";
     printHeaderLine(lbl, info);
   }
-  printHeaderLine("Preset / API : ", runs[0].backend + " @ " + runs[0].resolution);
+  bool backendMismatch = false;
+  bool resMismatch = false;
+  for (size_t i = 1; i < N; ++i) {
+    if (!runs[i].backend.empty() && !runs[0].backend.empty() && runs[i].backend != runs[0].backend) {
+      backendMismatch = true;
+    }
+    if (!runs[i].resolution.empty() && !runs[0].resolution.empty() && runs[i].resolution != runs[0].resolution) {
+      resMismatch = true;
+    }
+  }
+  if (!backendMismatch && !resMismatch) {
+    printHeaderLine("Preset / API : ", runs[0].backend + " @ " + runs[0].resolution);
+  } else {
+    std::string presetStr;
+    for (size_t i = 0; i < N; ++i) {
+      if (i > 0) presetStr += " | ";
+      presetStr += std::string(1, static_cast<char>('A' + i)) + ": " + runs[i].backend + " @ " + runs[i].resolution;
+    }
+    printHeaderLine("Preset / API : ", presetStr);
+    std::string warnMsg;
+    if (backendMismatch && resMismatch) warnMsg = "Different backends AND resolutions across runs!";
+    else if (backendMismatch) warnMsg = "Different backends across runs (interpret deltas cautiously)";
+    else warnMsg = "Different resolutions across runs (interpret RT/raster deltas cautiously)";
+    printHeaderLine("⚠ Warning    : ", warnMsg);
+  }
 
   std::cout << BOLD << CYAN << "  ╰─" << repeatUtf8("─", cardBoxWidth - 3) << "╯" << RESET << "\n";
 
@@ -1579,7 +1614,7 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
   struct CompSubcategory {
     std::string name;
     int minSortWeight = 999;
-    std::map<std::pair<int, uint32_t>, CompWorkload> workloads;
+    std::map<std::string, CompWorkload> workloads;
   };
 
   std::map<std::pair<int, std::string>, std::map<std::string, CompSubcategory>> compData;
@@ -1603,13 +1638,13 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
       subcat.name = effectiveSubcat;
       subcat.minSortWeight = (std::min)(subcat.minSortWeight, res.sortWeight);
 
-      auto key = std::make_pair(res.sortWeight, res.configIndex);
+      auto key = cName + "\x1f" + res.metric;
       if (subcat.workloads.find(key) == subcat.workloads.end()) {
         subcat.workloads[key] = CompWorkload(N);
       }
       auto &wl = subcat.workloads[key];
       wl.cleanName = cName;
-      wl.sortWeight = res.sortWeight;
+      wl.sortWeight = (std::min)(wl.sortWeight, res.sortWeight);
       wl.configIndex = res.configIndex;
       if (wl.results.size() < N) {
         wl.results.resize(N);
@@ -1747,8 +1782,9 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
 
     for (const auto &subcat : sortedSubcats) {
       std::string title = " " + subcat.name + " ";
-      size_t subcatDashCount = (cardBoxWidth > title.length() + 3)
-                                   ? (cardBoxWidth - 3 - title.length())
+      size_t titleVis = visualLength(title);
+      size_t subcatDashCount = (cardBoxWidth > titleVis + 3)
+                                   ? (cardBoxWidth - 3 - titleVis)
                                    : 10;
 
       // Top Border
@@ -1783,51 +1819,69 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
         int validCount = 0;
         bool isLatency = false;
 
+        std::string refMetric;
+        bool metricMismatch = false;
         for (size_t i = 0; i < N; ++i) {
           vals[i] = getWorkloadVal(wl.results[i], wl.hasResult[i]);
           if (!vals[i].isValid) continue;
-          validCount++;
-          if (vals[i].isLatency) isLatency = true;
+          if (refMetric.empty()) {
+            refMetric = vals[i].metric;
+          } else if (vals[i].metric != refMetric) {
+            metricMismatch = true;
+          }
+        }
 
-          if (bestIdx == -1) {
-            bestIdx = static_cast<int>(i);
-            bestVal = vals[i].val;
-          } else {
-            bool isBetter = isLatency ? (vals[i].val < bestVal) : (vals[i].val > bestVal);
-            if (isBetter) {
-              secondIdx = bestIdx;
-              secondVal = bestVal;
+        if (!metricMismatch) {
+          for (size_t i = 0; i < N; ++i) {
+            if (!vals[i].isValid) continue;
+            validCount++;
+            if (vals[i].isLatency) isLatency = true;
+
+            if (bestIdx == -1) {
               bestIdx = static_cast<int>(i);
               bestVal = vals[i].val;
-            } else if (secondIdx == -1) {
-              secondIdx = static_cast<int>(i);
-              secondVal = vals[i].val;
             } else {
-              bool isSecondBetter = isLatency ? (vals[i].val < secondVal) : (vals[i].val > secondVal);
-              if (isSecondBetter) {
+              bool isBetter = isLatency ? (vals[i].val < bestVal) : (vals[i].val > bestVal);
+              if (isBetter) {
+                secondIdx = bestIdx;
+                secondVal = bestVal;
+                bestIdx = static_cast<int>(i);
+                bestVal = vals[i].val;
+              } else if (secondIdx == -1) {
                 secondIdx = static_cast<int>(i);
                 secondVal = vals[i].val;
+              } else {
+                bool isSecondBetter = isLatency ? (vals[i].val < secondVal) : (vals[i].val > secondVal);
+                if (isSecondBetter) {
+                  secondIdx = static_cast<int>(i);
+                  secondVal = vals[i].val;
+                }
               }
             }
-          }
 
-          // Key metrics tracking for executive summary
-          if (wl.cleanName == "FP32") fp32Rates[i] = vals[i].val;
-          if (wl.cleanName.find("INT8") != std::string::npos || (subcat.name.find("INT8") != std::string::npos && wl.configIndex == 1)) {
-            int8Rates[i] = vals[i].val;
-          }
-          if (subcat.name == "Device Memory Bandwidth" && wl.configIndex == 0) vramBwRates[i] = vals[i].val;
-          if (subcat.name == "Latency" && wl.cleanName.find("L0") != std::string::npos) l0LatRates[i] = vals[i].val;
-          if (subcat.name.find("Scene Path Tracing (Multi-Bounce)") != std::string::npos && wl.configIndex == 4) {
-            if (ptTradRates[i] == 0.0 || subcat.name.find("Indoor") != std::string::npos) {
-              ptTradRates[i] = vals[i].val;
+            // Key metrics tracking for executive summary
+            if (wl.cleanName == "FP32" && subcat.name == "FP32") fp32Rates[i] = vals[i].val;
+            if (subcat.name == "INT8" && wl.cleanName == "Matrix") {
+              int8Rates[i] = vals[i].val;
+            } else if (int8Rates[i] == 0.0 && subcat.name == "INT8" && wl.cleanName == "Vector") {
+              int8Rates[i] = vals[i].val;
             }
-          }
-          if (subcat.name.find("Material Shading") != std::string::npos) {
-            if (wl.configIndex == 0 && (matTradRates[i] == 0.0 || subcat.name.find("Showroom") != std::string::npos)) {
-              matTradRates[i] = vals[i].val;
-            } else if (wl.configIndex == 2 && (matWlRates[i] == 0.0 || subcat.name.find("Showroom") != std::string::npos)) {
-              matWlRates[i] = vals[i].val;
+            if ((subcat.name == "Bandwidth" || subcat.name == "Device Memory Bandwidth") &&
+                wl.results[i].metric == "GB/s" && vals[i].val > vramBwRates[i]) {
+              vramBwRates[i] = vals[i].val;
+            }
+            if (subcat.name == "Latency" && wl.cleanName.find("L0") != std::string::npos) l0LatRates[i] = vals[i].val;
+            if (subcat.name.find("Scene Path Tracing (Multi-Bounce)") != std::string::npos && wl.configIndex == 4) {
+              if (ptTradRates[i] == 0.0 || subcat.name.find("Indoor") != std::string::npos) {
+                ptTradRates[i] = vals[i].val;
+              }
+            }
+            if (subcat.name.find("Material Shading") != std::string::npos) {
+              if (wl.configIndex == 0 && (matTradRates[i] == 0.0 || subcat.name.find("Showroom") != std::string::npos)) {
+                matTradRates[i] = vals[i].val;
+              } else if (wl.configIndex == 2 && (matWlRates[i] == 0.0 || subcat.name.find("Showroom") != std::string::npos)) {
+                matWlRates[i] = vals[i].val;
+              }
             }
           }
         }
@@ -1835,7 +1889,10 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
         std::string deltaStr;
         std::string deltaColor = RESET;
 
-        if (validCount >= 2 && bestIdx >= 0 && secondIdx >= 0) {
+        if (metricMismatch) {
+          deltaStr = "Unit mismatch (skipped)";
+          deltaColor = YELLOW;
+        } else if (validCount >= 2 && bestIdx >= 0 && secondIdx >= 0) {
           char winLetter = static_cast<char>('A' + bestIdx);
           char secLetter = static_cast<char>('A' + secondIdx);
 
@@ -1850,7 +1907,7 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
             ratio = (secondVal > 0.0) ? (bestVal / secondVal) : 1.0;
           }
 
-          if (ratio <= 1.005 && std::abs(realDelta) < 0.01) {
+          if (ratio <= 1.005 || std::abs(realDelta) < 0.01) {
             deltaStr = "Parity / Tie (" + std::string(1, winLetter) + " & " + std::string(1, secLetter) + ")";
             deltaColor = DIM;
           } else {
@@ -1923,7 +1980,8 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
   // Executive Comparison Summary Card
   std::cout << "\n";
   std::string cardTitle = " Executive Comparison Summary & Head-to-Head Takeaways ";
-  size_t dashC = (cardBoxWidth > cardTitle.length() + 3) ? (cardBoxWidth - 3 - cardTitle.length()) : 10;
+  size_t cardTitleVis = visualLength(cardTitle);
+  size_t dashC = (cardBoxWidth > cardTitleVis + 3) ? (cardBoxWidth - 3 - cardTitleVis) : 10;
 
   std::cout << BOLD << CYAN << "  ╭─" << RESET << BOLD << cardTitle << RESET
             << BOLD << CYAN << repeatUtf8("─", dashC) << "╮" << RESET << "\n";

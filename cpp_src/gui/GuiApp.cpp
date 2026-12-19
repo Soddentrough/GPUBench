@@ -343,16 +343,25 @@ void GuiApp::updateZoomShortcuts() {
 void GuiApp::renderZoomToast() {
     if (m_zoomToastTimer <= 0.0f) return;
 
+    const BringUpColors c = getBringUpColors(m_palette);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     float alpha = std::min(1.0f, m_zoomToastTimer / 0.35f);
     ImVec2 pos(vp->WorkPos.x + vp->WorkSize.x - s(20.0f),
                vp->WorkPos.y + s(20.0f));
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowBgAlpha(0.88f * alpha);
+    ImGui::SetNextWindowBgAlpha(0.92f * alpha);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, s(6.0f));
+    ImVec4 borderCol = c.phosphorHi;
+    borderCol.w *= 0.85f * alpha;
+    ImVec4 bgCol = c.bgElevated;
+    bgCol.w *= 0.94f * alpha;
+    ImVec4 textCol = c.textPrimary;
+    textCol.w *= alpha;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(s(12.0f), s(7.0f)));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.05f, 0.72f, 0.90f, 0.75f * alpha));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, bgCol);
+    ImGui::PushStyleColor(ImGuiCol_Border, borderCol);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
                              ImGuiWindowFlags_AlwaysAutoResize |
@@ -362,12 +371,12 @@ void GuiApp::renderZoomToast() {
                              ImGuiWindowFlags_NoInputs;
     if (ImGui::Begin("##ZoomToast", nullptr, flags)) {
         int pct = static_cast<int>(std::round((m_uiScale / std::max(0.1f, m_baseScale)) * 100.0f));
-        ImGui::TextColored(ImVec4(0.92f, 0.96f, 1.0f, alpha),
+        ImGui::TextColored(textCol,
                            "UI Scale: %d%% (%.2fx)  [Ctrl+0 reset]", pct, m_uiScale);
     }
     ImGui::End();
 
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(2);
 }
 
@@ -2774,7 +2783,7 @@ void GuiApp::renderCommandPromptBar(float width) {
         const float inputW = std::max(s(220.0f), ImGui::GetContentRegionAvail().x - hintW - s(10.0f));
         ImGui::SetNextItemWidth(inputW);
         if (ImGui::InputTextWithHint("##BringUpCmdPrompt",
-                                     "help | run bf16 | isa fp16 | f1 | f2 | f3 | palette paper",
+                                     "help | run bf16 | isa fp16 | f1 | f2 | f3 | f4 | palette paper",
                                      m_cmdBuffer, sizeof(m_cmdBuffer),
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             std::string cmd(m_cmdBuffer);

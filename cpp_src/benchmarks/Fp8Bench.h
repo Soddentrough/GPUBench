@@ -128,8 +128,10 @@ public:
   }
   double GetOperationalIntensity(uint32_t config_idx = 0) const override {
     (void)config_idx;
-    // coop_matrix_fp8.comp: 32768 * 8192 FLOPs / (256 B A + 256 B B + 1024 B C = 1536 B) = 174,762.67 FLOP/B
-    return (32768.0 * 8192.0) / 1536.0;
+    const double flops = 32768.0 * (2.0 * tileM * tileN * tileK);
+    const double bytes = static_cast<double>(tileM * tileK + tileK * tileN) * 1.0 +
+                         static_cast<double>(tileM * tileN) * 4.0;
+    return (bytes > 0.0) ? (flops / bytes) : 0.0;
   }
 
   bool IsEmulated(uint32_t config_idx = 0) const override {

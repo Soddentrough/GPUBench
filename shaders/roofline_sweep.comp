@@ -1,0 +1,53 @@
+#version 460
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputBuffer {
+    vec4 data[];
+} inBuf;
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutputBuffer {
+    vec4 data[];
+} outBuf;
+
+layout(push_constant) uniform PushConstants {
+    uint numVec4;   // Total vec4 elements in input/output buffers
+    uint fmaBlocks; // Number of 4x-vec4 FMA iterations (32 FLOPs/iter), ignored if mode != 0
+    uint mode;      // 0 = loop fmaBlocks*4 vec4 FMAs; 1 = 1 vec4 FMA (0.25 OP/B); 2 = 2 vec4 FMAs (0.50 OP/B)
+    float mult;     // Runtime SGPR multiplier (prevents compile-time folding)
+} pc;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint stride = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+    float m = pc.mult;
+
+    for (uint i = idx; i < pc.numVec4; i += stride) {
+        vec4 v = inBuf.data[i];
+
+        if (pc.mode == 1u) {
+            outBuf.data[i] = fma(v, vec4(m), v);
+            continue;
+        }
+        if (pc.mode == 2u) {
+            vec4 a0 = fma(v, vec4(m), v);
+            vec4 a1 = fma(v + vec4(0.125), vec4(m), v);
+            outBuf.data[i] = a0 + a1;
+            continue;
+        }
+
+        vec4 a0 = v;
+        vec4 a1 = v + vec4(0.125);
+        vec4 a2 = v + vec4(0.250);
+        vec4 a3 = v + vec4(0.375);
+
+        for (uint it = 0u; it < pc.fmaBlocks; ++it) {
+            a0 = fma(a0, vec4(m), v);
+            a1 = fma(a1, vec4(m), v);
+            a2 = fma(a2, vec4(m), v);
+            a3 = fma(a3, vec4(m), v);
+        }
+
+        outBuf.data[i] = (a0 + a1) + (a2 + a3);
+    }
+}

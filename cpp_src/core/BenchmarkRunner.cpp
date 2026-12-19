@@ -28,6 +28,7 @@
 #include "benchmarks/AsyncOverlapBench.h"
 #include "benchmarks/SparseMatrixBench.h"
 #include "benchmarks/CoopVectorBench.h"
+#include "benchmarks/RooflineSweepBench.h"
 #ifdef GPUBENCH_ENABLE_EXPERIMENTAL_WORKGRAPHS
 #include "benchmarks/WorkGraphsBench.h"
 #endif
@@ -295,6 +296,7 @@ void BenchmarkRunner::discoverBenchmarks() {
   benchmarks.push_back(std::make_unique<Int4Bench>());
   benchmarks.push_back(std::make_unique<SparseMatrixBench>());
   benchmarks.push_back(std::make_unique<CoopVectorBench>());
+  benchmarks.push_back(std::make_unique<RooflineSweepBench>());
   benchmarks.push_back(std::make_unique<MemBandwidthBench>());
   benchmarks.push_back(std::make_unique<InterconnectBench>());
   benchmarks.push_back(std::make_unique<PixelFillRateBench>());
@@ -657,19 +659,26 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
       else if (sceneName == "forest" || sceneName == "aaa_forest") scLabel = "Open-World Forest";
       std::string line4_plain = "RT Scenario   : " + scLabel;
 
+      auto utf8ColLen = [](const std::string &s) -> size_t {
+        size_t len = 0;
+        for (unsigned char ch : s) {
+          if ((ch & 0xC0) != 0x80) len++;
+        }
+        return len;
+      };
       size_t innerCardW = 74;
-      if (line1_plain.length() > innerCardW) innerCardW = line1_plain.length();
-      if (line2_plain.length() > innerCardW) innerCardW = line2_plain.length();
-      if (line3_plain.length() > innerCardW) innerCardW = line3_plain.length();
-      if (hasRayTracing && line4_plain.length() > innerCardW) innerCardW = line4_plain.length();
+      if (utf8ColLen(line1_plain) > innerCardW) innerCardW = utf8ColLen(line1_plain);
+      if (utf8ColLen(line2_plain) > innerCardW) innerCardW = utf8ColLen(line2_plain);
+      if (utf8ColLen(line3_plain) > innerCardW) innerCardW = utf8ColLen(line3_plain);
+      if (hasRayTracing && utf8ColLen(line4_plain) > innerCardW) innerCardW = utf8ColLen(line4_plain);
 
-      size_t pad1 = (innerCardW > line1_plain.length()) ? (innerCardW - line1_plain.length()) : 0;
-      size_t pad2 = (innerCardW > line2_plain.length()) ? (innerCardW - line2_plain.length()) : 0;
-      size_t pad3 = (innerCardW > line3_plain.length()) ? (innerCardW - line3_plain.length()) : 0;
-      size_t pad4 = (innerCardW > line4_plain.length()) ? (innerCardW - line4_plain.length()) : 0;
+      size_t pad1 = (innerCardW > utf8ColLen(line1_plain)) ? (innerCardW - utf8ColLen(line1_plain)) : 0;
+      size_t pad2 = (innerCardW > utf8ColLen(line2_plain)) ? (innerCardW - utf8ColLen(line2_plain)) : 0;
+      size_t pad3 = (innerCardW > utf8ColLen(line3_plain)) ? (innerCardW - utf8ColLen(line3_plain)) : 0;
+      size_t pad4 = (innerCardW > utf8ColLen(line4_plain)) ? (innerCardW - utf8ColLen(line4_plain)) : 0;
 
       std::string topTitle = "╭─ GPUBench v" + std::string(GPUBENCH_VERSION) + " ";
-      size_t prefixLen = 14 + std::string(GPUBENCH_VERSION).length();
+      size_t prefixLen = utf8ColLen(topTitle);
       size_t dashCount = (innerCardW + 2 > prefixLen) ? (innerCardW + 2 - prefixLen) : 10;
 
       std::cout << "\n\033[1m\033[36m" << topTitle;
@@ -1126,28 +1135,68 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
           if (verbose) {
             std::cout << "[D" << context->getSelectedDeviceIndex()
                       << "] Running " << bench_name << "..." << std::endl;
-          } else if (isInteractive) {
-            std::string disp = bench_name;
-            if (disp.rfind("RayScheduling (", 0) == 0) {
-              size_t firstClose = disp.find(')', 15);
-              size_t secondOpen = disp.find(") (");
-              if (firstClose != std::string::npos && secondOpen != std::string::npos && disp.back() == ')') {
-                std::string sc = disp.substr(15, firstClose - 15);
-                std::string cfg = disp.substr(secondOpen + 3, disp.length() - (secondOpen + 4));
-                disp = "[" + sc + "] " + cfg;
-              }
-            } else if (disp.rfind("RayASBuild (", 0) == 0 && disp.back() == ')') {
-              disp = disp.substr(12, disp.length() - 13);
-            }
-            if (disp.length() > 64) disp = disp.substr(0, 61) + "...";
-            static const char* kSpinnerFrames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
-            const char* spinner = kSpinnerFrames[taskIdx % 10];
-            std::cout << "\r\033[K  \033[36m" << spinner << "\033[0m [" << (taskIdx + 1) << "/" << totalPlannedTasks << "] "
-                      << disp << "..." << std::flush;
-          } else if (!quiet) {
+          } else if (!isInteractive && !quiet) {
             std::cout << "  - [" << ComputeBackendFactory::getBackendName(context->getBackend())
                       << "] Running " << bench_name << "..." << std::flush;
           }
+
+          std::string interactiveDisp;
+          std::atomic<bool> stopSpinner{false};
+          std::thread spinnerThread;
+          if (isInteractive) {
+            interactiveDisp = bench_name;
+            if (interactiveDisp.rfind("RayScheduling (", 0) == 0) {
+              size_t firstClose = interactiveDisp.find(')', 15);
+              size_t secondOpen = interactiveDisp.find(") (");
+              if (firstClose != std::string::npos && secondOpen != std::string::npos && interactiveDisp.back() == ')') {
+                std::string sc = interactiveDisp.substr(15, firstClose - 15);
+                std::string cfg = interactiveDisp.substr(secondOpen + 3, interactiveDisp.length() - (secondOpen + 4));
+                interactiveDisp = "[" + sc + "] " + cfg;
+              }
+            } else if (interactiveDisp.rfind("RayASBuild (", 0) == 0 && interactiveDisp.back() == ')') {
+              interactiveDisp = interactiveDisp.substr(12, interactiveDisp.length() - 13);
+            }
+            if (interactiveDisp.length() > 48) interactiveDisp = interactiveDisp.substr(0, 45) + "...";
+
+            const size_t curIdx = taskIdx + 1;
+            const size_t totIdx = totalPlannedTasks;
+            const int barW = 14;
+            const int filled = (totIdx > 0) ? static_cast<int>((curIdx * barW) / totIdx) : 0;
+            std::string bar;
+            for (int bi = 0; bi < barW; ++bi) {
+              bar += (bi < filled) ? "█" : "░";
+            }
+            auto taskWallStart = std::chrono::steady_clock::now();
+            auto printSpinnerFrame = [&, bar, curIdx, totIdx, taskWallStart](size_t frame) {
+              static const char* kSpinnerFrames[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+              const int elapsedSec = static_cast<int>(
+                  std::chrono::duration_cast<std::chrono::seconds>(
+                      std::chrono::steady_clock::now() - taskWallStart).count());
+              std::cout << "\r\033[K  \033[36m" << kSpinnerFrames[frame % 10]
+                        << "\033[0m [" << bar << "] " << curIdx << "/" << totIdx
+                        << " (" << elapsedSec << "s) " << interactiveDisp << "..." << std::flush;
+            };
+            printSpinnerFrame(0);
+            spinnerThread = std::thread([printSpinnerFrame, &stopSpinner]() {
+              size_t frame = 1;
+              while (!stopSpinner.load(std::memory_order_relaxed)) {
+                for (int step = 0; step < 12 && !stopSpinner.load(std::memory_order_relaxed); ++step) {
+                  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                }
+                if (!stopSpinner.load(std::memory_order_relaxed)) {
+                  printSpinnerFrame(frame++);
+                }
+              }
+            });
+          }
+          struct SpinnerGuard {
+            std::atomic<bool> &stop;
+            std::thread &th;
+            ~SpinnerGuard() {
+              stop.store(true, std::memory_order_relaxed);
+              if (th.joinable()) th.join();
+            }
+          } spinnerGuard{stopSpinner, spinnerThread};
 
           if (onResult) {
             ResultData start_data;
@@ -1389,7 +1438,7 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
               }
               while (!stopPowerSampler.load(std::memory_order_relaxed)) {
                 GpuTelemetryData samplePwr =
-                    HardwareTelemetry::queryGpuPowerSample(devIdx);
+                    HardwareTelemetry::queryGpuPowerSampleByPciBusId(info.pcieBusId, devIdx);
                 if (samplePwr.hasPower && samplePwr.powerWatts > 0.0f) {
                   polledPowerSumWatts += samplePwr.powerWatts;
                   polledPowerCount++;
@@ -1476,6 +1525,10 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
           if (powerSamplerThread.joinable()) {
             stopPowerSampler.store(true, std::memory_order_relaxed);
             powerSamplerThread.join();
+          }
+          stopSpinner.store(true, std::memory_order_relaxed);
+          if (spinnerThread.joinable()) {
+            spinnerThread.join();
           }
 
           if (!sample_time_per_invoc.empty()) {
@@ -1581,6 +1634,7 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
           result_data.metric = bench->GetMetric(i);
           result_data.operations =
               bench_result.operations * total_invocations;
+          result_data.invocations = (total_invocations > 0) ? total_invocations : 1ULL;
           result_data.time_ms = total_time_ms;
           result_data.min_time_ms = stat_min_ms;
           result_data.median_time_ms = stat_med_ms;
@@ -1812,7 +1866,10 @@ void BenchmarkRunner::runForContext(IComputeContext *context,
           }
 
           if (isInteractive) {
-            // Keep transient single-line progress; do not print permanent newline per task
+            // Print concise completed line above next spinner? Keep transient single-line progress clean.
+            // Update last score inline before moving on.
+            std::cout << "\r\033[K  \033[32m✔\033[0m [" << (taskIdx + 1) << "/" << totalPlannedTasks << "] "
+                      << interactiveDisp << " \033[32m[" << scoreBuf << "]\033[0m" << std::endl;
           } else if (!quiet && !verbose) {
             std::cout << " Done. [" << scoreBuf << "]" << std::endl;
           }
@@ -2168,6 +2225,7 @@ void BenchmarkRunner::runHostBenchmarks(const std::vector<std::string> &benchmar
           result_data.metric = bench->GetMetric(i);
           result_data.operations =
               bench_result.operations * total_invocations;
+          result_data.invocations = (total_invocations > 0) ? total_invocations : 1ULL;
           result_data.time_ms = total_time_ms;
           result_data.min_time_ms = stat_min_ms;
           result_data.median_time_ms = stat_med_ms;

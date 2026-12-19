@@ -38,6 +38,8 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* theoreticalBoxGis */ 1182.0,
         /* theoreticalBandwidthGBps */ 640.0,
         /* memoryType */ "GDDR6",
+        /* fp32PeakBasis */ "Boost Peak (Dual-Issue)",
+        /* rtPeakBasis */ "RDNA 4 RAv3 Boost (4:1 Box/Tri)",
     },
     {
         /* vendorId */ 0x1002,
@@ -54,6 +56,8 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* theoreticalBoxGis */ 1203.2,
         /* theoreticalBandwidthGBps */ 640.0,
         /* memoryType */ "GDDR6",
+        /* fp32PeakBasis */ "Boost Peak (Dual-Issue)",
+        /* rtPeakBasis */ "RDNA 4 RAv3 Boost (4:1 Box/Tri)",
     },
     {
         /* vendorId */ 0x1002,
@@ -70,6 +74,8 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* theoreticalBoxGis */ 902.4,
         /* theoreticalBandwidthGBps */ 640.0,
         /* memoryType */ "GDDR6",
+        /* fp32PeakBasis */ "Boost Peak (Dual-Issue)",
+        /* rtPeakBasis */ "RDNA 4 RAv3 Boost (4:1 Box/Tri)",
     },
 
     // -------------------------------------------------------------------------
@@ -311,9 +317,11 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* l3CacheBytes */ 0,
         /* theoreticalFp32Tflops */ 82.6,
         /* theoreticalTriangleGis */ 380.0,
-        /* theoreticalBoxGis */ 1520.0,
+        /* theoreticalBoxGis */ 0.0,
         /* theoreticalBandwidthGBps */ 1008.0,
         /* memoryType */ "GDDR6X",
+        /* fp32PeakBasis */ "Boost Peak",
+        /* rtPeakBasis */ "Tri est. (Box unverified)",
     },
     {
         /* vendorId */ 0x10DE,
@@ -327,9 +335,11 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* l3CacheBytes */ 0,
         /* theoreticalFp32Tflops */ 48.7,
         /* theoreticalTriangleGis */ 230.0,
-        /* theoreticalBoxGis */ 920.0,
+        /* theoreticalBoxGis */ 0.0,
         /* theoreticalBandwidthGBps */ 716.8,
         /* memoryType */ "GDDR6X",
+        /* fp32PeakBasis */ "Boost Peak",
+        /* rtPeakBasis */ "Tri est. (Box unverified)",
     },
 
     // -------------------------------------------------------------------------
@@ -347,9 +357,11 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* l3CacheBytes */ 0,
         /* theoreticalFp32Tflops */ 35.6,
         /* theoreticalTriangleGis */ 140.0,
-        /* theoreticalBoxGis */ 560.0,
+        /* theoreticalBoxGis */ 0.0,
         /* theoreticalBandwidthGBps */ 936.0,
         /* memoryType */ "GDDR6X",
+        /* fp32PeakBasis */ "Boost Peak",
+        /* rtPeakBasis */ "Tri est. (Box unverified)",
     },
 
     // -------------------------------------------------------------------------
@@ -367,9 +379,11 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* l3CacheBytes */ 0,
         /* theoreticalFp32Tflops */ 19.2,
         /* theoreticalTriangleGis */ 85.0,
-        /* theoreticalBoxGis */ 340.0,
+        /* theoreticalBoxGis */ 0.0,
         /* theoreticalBandwidthGBps */ 456.0,
         /* memoryType */ "GDDR6",
+        /* fp32PeakBasis */ "Boost Peak",
+        /* rtPeakBasis */ "Tri est. (Box unverified)",
     },
     {
         /* vendorId */ 0x8086,
@@ -383,9 +397,11 @@ static const std::vector<HardwareProfile> s_knownProfiles = {
         /* l3CacheBytes */ 0,
         /* theoreticalFp32Tflops */ 19.7,
         /* theoreticalTriangleGis */ 80.0,
-        /* theoreticalBoxGis */ 320.0,
+        /* theoreticalBoxGis */ 0.0,
         /* theoreticalBandwidthGBps */ 560.0,
         /* memoryType */ "GDDR6",
+        /* fp32PeakBasis */ "Boost Peak",
+        /* rtPeakBasis */ "Tri est. (Box unverified)",
     },
 };
 
@@ -408,6 +424,8 @@ static HardwareProfile synthesizePatternProfile(uint32_t vendorId, uint32_t devi
       p.theoreticalFp32Tflops = 47.80;
       p.theoreticalBandwidthGBps = 640.0;
       p.memoryType = "GDDR6";
+      p.fp32PeakBasis = "Boost Peak (Dual-Issue)";
+      p.rtPeakBasis = "RDNA 4 RAv3 Boost (4:1 Box/Tri)";
       return p;
     }
     if (containsCi(name, "9070") && !containsCi(name, "xt")) {
@@ -421,6 +439,8 @@ static HardwareProfile synthesizePatternProfile(uint32_t vendorId, uint32_t devi
       p.theoreticalFp32Tflops = 36.51;
       p.theoreticalBandwidthGBps = 640.0;
       p.memoryType = "GDDR6";
+      p.fp32PeakBasis = "Boost Peak (Dual-Issue)";
+      p.rtPeakBasis = "RDNA 4 RAv3 Boost (4:1 Box/Tri)";
       return p;
     }
     if (containsCi(name, "navi 48") || containsCi(name, "9070")) {
@@ -434,6 +454,8 @@ static HardwareProfile synthesizePatternProfile(uint32_t vendorId, uint32_t devi
       p.theoreticalFp32Tflops = 48.66;
       p.theoreticalBandwidthGBps = 640.0;
       p.memoryType = "GDDR6";
+      p.fp32PeakBasis = "Boost Peak (Dual-Issue)";
+      p.rtPeakBasis = "RDNA 4 RAv3 Boost (4:1 Box/Tri)";
       return p;
     }
     if (containsCi(name, "gfx12") || containsCi(name, "rdna 4") || containsCi(name, "rdna4")) {
@@ -475,22 +497,48 @@ static HardwareProfile synthesizePatternProfile(uint32_t vendorId, uint32_t devi
     if (containsCi(name, "gfx11") || containsCi(name, "rdna 3") || containsCi(name, "rdna3") ||
         containsCi(name, "7900") || containsCi(name, "7800") || containsCi(name, "7700") ||
         containsCi(name, "7600")) {
-      p.archName = "gfx1100 (RDNA 3)";
+      const bool isNavi31 = containsCi(name, "7900");
+      const bool isNavi33 = containsCi(name, "7600") || containsCi(name, "gfx1102");
+      const bool isNavi32_7700 = containsCi(name, "7700");
+      p.archName = isNavi33 ? "gfx1102 (RDNA 3)"
+                 : (isNavi31 ? "gfx1100 (RDNA 3)" : "gfx1101 (RDNA 3)");
       p.archFamily = "RDNA 3";
       p.isApu = false;
-      p.l2CacheBytes = containsCi(name, "7900") ? (6 * 1024 * 1024) : (4 * 1024 * 1024);
-      p.l3CacheBytes = containsCi(name, "7900") ? (96 * 1024 * 1024) : (64 * 1024 * 1024);
+      if (isNavi31) {
+        p.l2CacheBytes = 6 * 1024 * 1024;
+        p.l3CacheBytes = 96 * 1024 * 1024;
+      } else if (isNavi33) {
+        p.l2CacheBytes = 2 * 1024 * 1024;
+        p.l3CacheBytes = 32 * 1024 * 1024;
+      } else if (isNavi32_7700) {
+        p.l2CacheBytes = 3 * 1024 * 1024;
+        p.l3CacheBytes = 48 * 1024 * 1024;
+      } else {
+        p.l2CacheBytes = 4 * 1024 * 1024;
+        p.l3CacheBytes = 64 * 1024 * 1024;
+      }
       p.memoryType = "GDDR6";
       return p;
     }
     if (containsCi(name, "gfx103") || containsCi(name, "rdna 2") || containsCi(name, "rdna2") ||
         containsCi(name, "6900") || containsCi(name, "6800") || containsCi(name, "6700") ||
         containsCi(name, "6600")) {
-      p.archName = "gfx1030 (RDNA 2)";
+      const bool isNavi23 = containsCi(name, "6600") || containsCi(name, "gfx1032");
+      const bool isNavi22 = containsCi(name, "6700") || containsCi(name, "gfx1031");
+      p.archName = isNavi23 ? "gfx1032 (RDNA 2)"
+                 : (isNavi22 ? "gfx1031 (RDNA 2)" : "gfx1030 (RDNA 2)");
       p.archFamily = "RDNA 2";
       p.isApu = false;
-      p.l2CacheBytes = 4 * 1024 * 1024;
-      p.l3CacheBytes = 128 * 1024 * 1024;
+      if (isNavi23) {
+        p.l2CacheBytes = 2 * 1024 * 1024;
+        p.l3CacheBytes = 32 * 1024 * 1024;
+      } else if (isNavi22) {
+        p.l2CacheBytes = 3 * 1024 * 1024;
+        p.l3CacheBytes = 96 * 1024 * 1024;
+      } else {
+        p.l2CacheBytes = 4 * 1024 * 1024;
+        p.l3CacheBytes = 128 * 1024 * 1024;
+      }
       p.memoryType = "GDDR6";
       return p;
     }

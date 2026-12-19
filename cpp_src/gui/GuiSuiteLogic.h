@@ -29,6 +29,7 @@ inline std::string fallbackDescriptionForBenchmark(const BenchmarkConfigMetadata
     if (bn == "INT4") return "Sub-byte 4-bit integer Cooperative Matrix / WMMA / MFMA throughput.";
     if (bn == "DualIssue" || bn.find("Dual-Issue") != std::string::npos) return "Instruction-level parallelism (ILP) & FP32/INT32 co-issue scaling from serialized chains to peak wave occupancy.";
     if (bn == "LDS Bank Conflicts") return "Shared memory / Local Data Share (LDS) bank serialization sweep from conflict-free stride-1 to 32-way bank conflicts.";
+    if (bn == "Roofline Sweep") return "Operational-intensity sweep (0.25 to 1024 FLOP/B) streaming beyond L3 cache to trace the empirical memory-to-compute roofline knee.";
     if (bn == "Pixel Fill Rate") return "Fixed-function rasterizer & Render Output Unit (ROP) pixel/blend fill throughput via Vulkan dynamic rendering.";
     if (bn == "System Memory Bandwidth") return "Host CPU DRAM streaming read/write/copy throughput using runtime-dispatched AVX-512, AVX2, or ARM64 NEON non-temporal stores.";
     if (bn == "System Memory Latency") return "Host CPU DRAM pointer-chasing latency using 2 MB Large Pages / Transparent Huge Pages to isolate DRAM access from TLB walks.";
@@ -151,6 +152,10 @@ inline std::string subgroupTitleForCatalogEntry(const BenchmarkConfigMetadata& m
     if (meta.benchmarkName == "LDS Bank Conflicts") {
         outSubgroupDesc = "Tests on-chip workgroup shared memory (LDS) bank conflict penalties—critical for tile-based deferred lighting, screen-space filters, reductions, and matrix tiling.";
         return "On-Chip Shared Memory (LDS) Bank Conflicts";
+    }
+    if (meta.benchmarkName == "Roofline Sweep") {
+        outSubgroupDesc = "Sweeps arithmetic intensity from 0.25 to 1024 FLOP/B while streaming through DRAM beyond L3 cache—tracing your GPU's real empirical roofline slope, knee/ridge transition, and compute plateau.";
+        return "Empirical Roofline Sweep (OI Curve)";
     }
     outSubgroupDesc = "Tests core GPU shader vector ALU and hardware AI/tensor matrix core throughput across precisions from FP64 down to INT4.";
     return "Shader & AI Matrix Compute (FP64 -> INT4)";
