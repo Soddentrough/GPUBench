@@ -8,6 +8,7 @@
 #include "benchmarks/Int8Bench.h"
 #include "benchmarks/OutdoorLandscapeScene.h"
 #include "core/BenchmarkRunner.h"
+#include "core/ComputeBackendFactory.h"
 #include "core/RunnerAPI.h"
 #include "scene/GltfScene.h"
 #include "utils/ShaderCache.h"
@@ -249,13 +250,27 @@ TEST_CASE(RunnerAndUtils, GltfSceneLoadShippedAssetsAndRejectMissing) {
 
 TEST_CASE(RunnerAndUtils, BackendAwareCatalogExplanations) {
   for (const char *backend : {"vulkan", "rocm"}) {
+    bool isTargetBackendLive = false;
+    const ComputeBackend target =
+        (std::string(backend) == "rocm") ? ComputeBackend::ROCm : ComputeBackend::Vulkan;
+    if (ComputeBackendFactory::isAvailable(target)) {
+      try {
+        auto probe = ComputeBackendFactory::create(target, false, false);
+        isTargetBackendLive = (probe && !probe->getDevices().empty());
+      } catch (...) {
+        isTargetBackendLive = false;
+      }
+    }
+
     const auto catalog = GetBenchmarkMetadataCatalogAPI(backend, 0);
     if (catalog.empty()) continue;
     for (const auto &meta : catalog) {
       ASSERT_GE(meta.whatItTests.size(), 20u);
       ASSERT_GE(meta.pipelineImpact.size(), 20u);
       ASSERT_GE(meta.method.size(), 20u);
-      if (std::string(backend) == "rocm" &&
+      // Only enforce ROCm-specific wording when a real ROCm device context is live;
+      // otherwise GetBenchmarkMetadataCatalogAPI falls back to the default Vulkan catalog.
+      if (isTargetBackendLive && std::string(backend) == "rocm" &&
           meta.benchmarkName == "GPU-Driven Compute Dispatch" &&
           meta.configIndex >= 2u && meta.configIndex <= 4u) {
         ASSERT_TRUE(meta.method.find("vkCmdDispatchIndirect") == std::string::npos);
