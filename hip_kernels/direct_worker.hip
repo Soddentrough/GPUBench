@@ -19,7 +19,7 @@ extern "C" __global__ __launch_bounds__(256) void run_benchmark(
 
     float val = static_cast<float>(itemId) * 0.001f;
     for (int i = 0; i < 256; ++i) {
-        val = sinf(val) * 1.05f + cosf(val * 0.5f);
+        val = __sinf(val) * 1.05f + __cosf(val * 0.5f);
     }
     results[gid] = val;
 }

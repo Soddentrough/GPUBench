@@ -67,5 +67,5 @@ private:
   uint32_t workgroupSize = 256;
   size_t bufferBytes = 0;
   std::vector<SweepConfig> configs;
-  static constexpr float kMult = 0.5f;
+  static constexpr float kMult = 1e-4f;
 };

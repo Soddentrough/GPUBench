@@ -4,7 +4,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(std430, set = 0, binding = 0) coherent buffer MailBoxBuffer {
+layout(std430, set = 0, binding = 0) volatile coherent buffer MailBoxBuffer {
     uint data[];
 } mailbox;
 
@@ -26,16 +26,16 @@ void main() {
         // Signal ready (state = 1) so host starts ping-pong loop
         atomicStore(mailbox.data[0], 1u, gl_ScopeDevice,
                     gl_StorageSemanticsBuffer,
-                    gl_SemanticsRelease | gl_SemanticsMakeAvailable);
+                    gl_SemanticsRelease | gl_SemanticsMakeAvailable | gl_SemanticsVolatile);
         uint completed = 0u;
         for (uint step = 0u; step < pc.count; ++step) {
             uint expectedFromCpu = step * 2u + 2u;
             uint guard = 0u;
             while (atomicLoad(mailbox.data[0], gl_ScopeDevice,
                               gl_StorageSemanticsBuffer,
-                              gl_SemanticsAcquire | gl_SemanticsMakeVisible) !=
+                              gl_SemanticsAcquire | gl_SemanticsMakeVisible | gl_SemanticsVolatile) !=
                    expectedFromCpu) {
-                if (++guard > 20000000u) {
+                if (++guard > 500000u) {
                     resultBuf.outData[0] = completed;
                     return;
                 }
@@ -43,7 +43,7 @@ void main() {
             uint replyFromGpu = expectedFromCpu + 1u;
             atomicStore(mailbox.data[0], replyFromGpu, gl_ScopeDevice,
                         gl_StorageSemanticsBuffer,
-                        gl_SemanticsRelease | gl_SemanticsMakeAvailable);
+                        gl_SemanticsRelease | gl_SemanticsMakeAvailable | gl_SemanticsVolatile);
             completed++;
         }
         resultBuf.outData[0] = completed;

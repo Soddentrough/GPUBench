@@ -40,14 +40,14 @@ extern "C" __global__ void run_benchmark(
         float4 a3 = make_float4(v.x + 0.375f, v.y + 0.375f, v.z + 0.375f, v.w + 0.375f);
 
         for (uint32_t it = 0u; it < fmaBlocks; ++it) {
-            a0.x = fmaf(a0.x, mult, v.x); a0.y = fmaf(a0.y, mult, v.y);
-            a0.z = fmaf(a0.z, mult, v.z); a0.w = fmaf(a0.w, mult, v.w);
-            a1.x = fmaf(a1.x, mult, v.x); a1.y = fmaf(a1.y, mult, v.y);
-            a1.z = fmaf(a1.z, mult, v.z); a1.w = fmaf(a1.w, mult, v.w);
-            a2.x = fmaf(a2.x, mult, v.x); a2.y = fmaf(a2.y, mult, v.y);
-            a2.z = fmaf(a2.z, mult, v.z); a2.w = fmaf(a2.w, mult, v.w);
-            a3.x = fmaf(a3.x, mult, v.x); a3.y = fmaf(a3.y, mult, v.y);
-            a3.z = fmaf(a3.z, mult, v.z); a3.w = fmaf(a3.w, mult, v.w);
+            a0.x = fmaf(mult, a0.x, a0.x); a0.y = fmaf(mult, a0.y, a0.y);
+            a0.z = fmaf(mult, a0.z, a0.z); a0.w = fmaf(mult, a0.w, a0.w);
+            a1.x = fmaf(mult, a1.x, a1.x); a1.y = fmaf(mult, a1.y, a1.y);
+            a1.z = fmaf(mult, a1.z, a1.z); a1.w = fmaf(mult, a1.w, a1.w);
+            a2.x = fmaf(mult, a2.x, a2.x); a2.y = fmaf(mult, a2.y, a2.y);
+            a2.z = fmaf(mult, a2.z, a2.z); a2.w = fmaf(mult, a2.w, a2.w);
+            a3.x = fmaf(mult, a3.x, a3.x); a3.y = fmaf(mult, a3.y, a3.y);
+            a3.z = fmaf(mult, a3.z, a3.z); a3.w = fmaf(mult, a3.w, a3.w);
         }
 
         outBuf[i] = make_float4(

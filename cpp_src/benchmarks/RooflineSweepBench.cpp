@@ -223,10 +223,10 @@ bool RooflineSweepBench::ValidateResults(uint32_t config_idx) const {
     float a2 = v + 0.250f;
     float a3 = v + 0.375f;
     for (uint32_t it = 0u; it < cfg.fmaBlocks; ++it) {
-      a0 = std::fma(a0, kMult, v);
-      a1 = std::fma(a1, kMult, v);
-      a2 = std::fma(a2, kMult, v);
-      a3 = std::fma(a3, kMult, v);
+      a0 = std::fma(kMult, a0, a0);
+      a1 = std::fma(kMult, a1, a1);
+      a2 = std::fma(kMult, a2, a2);
+      a3 = std::fma(kMult, a3, a3);
     }
     return (a0 + a1) + (a2 + a3);
   };

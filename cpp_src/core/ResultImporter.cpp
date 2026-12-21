@@ -244,7 +244,25 @@ bool ResultImporter::loadFromString(const std::string &content, ImportedRun &out
       outRun.deviceProfiles.push_back(std::move(dp));
     }
     if (!outRun.deviceProfiles.empty()) {
-      outRun.deviceProfile = outRun.deviceProfiles[0];
+      auto eqIgnoreCase = [](const std::string &a, const std::string &b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+          if (std::tolower(static_cast<unsigned char>(a[i])) !=
+              std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+          }
+        }
+        return true;
+      };
+      size_t matchedIdx = 0;
+      for (size_t i = 0; i < outRun.deviceProfiles.size(); ++i) {
+        if (!outRun.backend.empty() &&
+            eqIgnoreCase(outRun.deviceProfiles[i].backend, outRun.backend)) {
+          matchedIdx = i;
+          break;
+        }
+      }
+      outRun.deviceProfile = outRun.deviceProfiles[matchedIdx];
       profileVendorId = parseHexUint32(outRun.deviceProfile.vendorId);
       profileDeviceId = parseHexUint32(outRun.deviceProfile.deviceId);
     }

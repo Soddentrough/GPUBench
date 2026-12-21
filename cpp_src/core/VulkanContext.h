@@ -44,6 +44,8 @@ public:
                                     const void *host_ptr = nullptr);
   ComputeBuffer createPinnedHostBuffer(size_t size, bool forUpload,
                                        void **outMappedPtr = nullptr);
+  ComputeBuffer createCoherentMailboxBuffer(size_t size,
+                                            void **outMappedPtr = nullptr);
   ComputeBuffer createRebarBuffer(size_t size, void **outMappedPtr = nullptr);
   VkDeviceSize getMinASScratchOffsetAlignment() const {
     return minASScratchOffsetAlignment;

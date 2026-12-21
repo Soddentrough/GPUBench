@@ -447,3 +447,39 @@ TEST_CASE(JsonSerialization, MedianHeadlineAndLosslessMultiGpuV2RoundTrip) {
   ASSERT_NEAR(imported.results[0].sample_durations_ms[1], 2.1, 1e-5);
   ASSERT_NEAR(imported.results[0].sample_durations_ms[2], 3.4, 1e-5);
 }
+
+TEST_CASE(JsonSerialization, MultiBackendProfileSelection) {
+  DeviceProfile vkProf{};
+  vkProf.backend = "Vulkan";
+  vkProf.deviceIndex = 0;
+  vkProf.deviceName = "AMD Radeon 8060S Graphics (RADV STRIX_HALO)";
+  vkProf.vendorID = 0x1002;
+  vkProf.deviceID = 0x1586;
+
+  DeviceProfile rocmProf{};
+  rocmProf.backend = "ROCm";
+  rocmProf.deviceIndex = 0;
+  rocmProf.deviceName = "AMD Radeon 8060S Graphics";
+  rocmProf.vendorID = 0x1002;
+  rocmProf.deviceID = 0x1586;
+
+  ResultData r{};
+  r.backendName = "ROCm";
+  r.deviceName = "AMD Radeon 8060S Graphics";
+  r.deviceIndex = 0;
+  r.benchmarkName = "FP32";
+  r.component = "Compute";
+  r.subcategory = "FP32";
+  r.metric = "TFLOPS";
+  r.operations = 100000000000ULL;
+  r.time_ms = 5.0;
+  r.isValid = true;
+
+  const std::string json = resultsToJson({r}, {vkProf, rocmProf}, nullptr, false);
+  ImportedRun imported;
+  std::string err;
+  ASSERT_TRUE(ResultImporter::loadFromString(json, imported, err));
+  ASSERT_EQ(imported.backend, "ROCm");
+  ASSERT_EQ(imported.deviceProfile.backend, "ROCm");
+  ASSERT_EQ(imported.deviceProfile.deviceName, "AMD Radeon 8060S Graphics");
+}

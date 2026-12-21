@@ -1185,8 +1185,13 @@ void ResultFormatter::print() {
                 bool firstItem = true;
                 if (hasRenderablePerf) {
                   telemInfo += "Cycles: " + formatNumber(res.perfCounters.gpuActiveCycles) +
-                               " | Waves: " + formatNumber(res.perfCounters.waves) +
-                               " | SALU: " + formatDouble(res.perfCounters.saluBusyPct, 1) + "%";
+                               " | Waves: " + formatNumber(res.perfCounters.waves);
+                  if (res.perfCounters.valuBusyPct > 0.0f) {
+                    telemInfo += " | VALU: " + formatDouble(res.perfCounters.valuBusyPct, 1) + "%";
+                  }
+                  if (res.perfCounters.saluBusyPct > 0.0f) {
+                    telemInfo += " | SALU: " + formatDouble(res.perfCounters.saluBusyPct, 1) + "%";
+                  }
                   if (res.perfCounters.vramReadBytes > 0 || res.perfCounters.l0CacheHitRatio > 0.0f) {
                     telemInfo += " | VRAM Rd: " + formatDouble(static_cast<double>(res.perfCounters.vramReadBytes) / (1024.0 * 1024.0), 1) + " MB" +
                                  " | L0 Hit: " + formatDouble(res.perfCounters.l0CacheHitRatio, 1) + "%" +
@@ -1527,6 +1532,32 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
     devNicks[i] = getShortNick(devNames[i]);
   }
 
+  bool backendMismatch = false;
+  bool resMismatch = false;
+  bool duplicateDevName = false;
+  for (size_t i = 1; i < N; ++i) {
+    if (!runs[i].backend.empty() && !runs[0].backend.empty() && runs[i].backend != runs[0].backend) {
+      backendMismatch = true;
+    }
+    if (!runs[i].resolution.empty() && !runs[0].resolution.empty() && runs[i].resolution != runs[0].resolution) {
+      resMismatch = true;
+    }
+  }
+  for (size_t i = 0; i < N && !duplicateDevName; ++i) {
+    for (size_t j = i + 1; j < N; ++j) {
+      if (devNames[i] == devNames[j]) {
+        duplicateDevName = true;
+        break;
+      }
+    }
+  }
+
+  for (size_t i = 0; i < N; ++i) {
+    if ((backendMismatch || duplicateDevName) && !runs[i].backend.empty()) {
+      devNicks[i] += " [" + runs[i].backend + "]";
+    }
+  }
+
   const size_t w_wl = (N <= 2 ? 36 : (N == 3 ? 30 : 26));
   const size_t w_col = (N <= 2 ? 22 : (N == 3 ? 19 : 17));
   const size_t w_delta = (N <= 2 ? 38 : (N == 3 ? 42 : 36));
@@ -1539,7 +1570,11 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
   std::vector<std::string> shortHeaders(N);
   for (size_t i = 0; i < N; ++i) {
     char letter = static_cast<char>('A' + i);
-    std::string sh = std::string(1, letter) + ": " + devNames[i];
+    std::string backendSuffix = (backendMismatch && !runs[i].backend.empty()) ? (" [" + runs[i].backend + "]") : "";
+    std::string sh = std::string(1, letter) + ":" + backendSuffix + " " + devNames[i];
+    if (backendMismatch && !runs[i].backend.empty()) {
+      sh = std::string(1, letter) + " [" + runs[i].backend + "] " + devNames[i];
+    }
     shortHeaders[i] = truncateUtf8(sh, w_devs[i]);
   }
 
@@ -1566,21 +1601,14 @@ void ResultFormatter::printComparison(const std::vector<ImportedRun> &runs) {
   for (size_t i = 0; i < N; ++i) {
     char letter = static_cast<char>('A' + i);
     std::string info = devNames[i];
+    if (!runs[i].backend.empty()) {
+      info += " (" + runs[i].backend + ")";
+    }
     if (!runs[i].osName.empty() || !runs[i].cpuModel.empty()) {
       info += " [" + runs[i].osName + (runs[i].cpuModel.empty() ? "" : (" / " + runs[i].cpuModel)) + "]";
     }
     std::string lbl = "Run (" + std::string(1, letter) + ") : ";
     printHeaderLine(lbl, info);
-  }
-  bool backendMismatch = false;
-  bool resMismatch = false;
-  for (size_t i = 1; i < N; ++i) {
-    if (!runs[i].backend.empty() && !runs[0].backend.empty() && runs[i].backend != runs[0].backend) {
-      backendMismatch = true;
-    }
-    if (!runs[i].resolution.empty() && !runs[0].resolution.empty() && runs[i].resolution != runs[0].resolution) {
-      resMismatch = true;
-    }
   }
   if (!backendMismatch && !resMismatch) {
     printHeaderLine("Preset / API : ", runs[0].backend + " @ " + runs[0].resolution);

@@ -652,7 +652,9 @@ void populateExtendedCapabilities(VkInstance inst, VkPhysicalDevice physDev,
   }
   info.rebarSizeBytes = maxRebarHeap;
   if (info.isApu) {
-    info.rebarSupported = (maxRebarHeap > 0);
+    // Unified memory APUs have no discrete PCIe BAR1/ReBAR aperture;
+    // keep rebarSizeBytes populated for unified host-visible pool display.
+    info.rebarSupported = false;
   } else {
     // Legacy PCIe BAR1 aperture is <= 256 MB; ReBAR exposes >= 512 MB (typically full VRAM)
     info.rebarSupported = (maxRebarHeap >= 512ULL * 1024ULL * 1024ULL);
@@ -1823,7 +1825,29 @@ void VulkanContext::createDevice() {
             physicalDevice, computeQueueFamilyIndex, &counterCount,
             perfCountersInfo.data(), perfCounterDescriptions.data());
 
+        auto isDesiredPerfCounter = [](const std::string &name) {
+          return name == "GPU active cycles" ||
+                 name == "Waves" ||
+                 name == "VALU Instructions" ||
+                 name == "SALU Instructions" ||
+                 name == "VMEM Load Instructions" ||
+                 name == "SMEM Load Instructions" ||
+                 name == "VMEM Store Instructions" ||
+                 name == "LDS Instructions" ||
+                 name == "GDS Instructions" ||
+                 name == "VALU Busy" ||
+                 name == "SALU Busy" ||
+                 name == "VRAM read size" ||
+                 name == "VRAM write size" ||
+                 name == "L0 cache hit ratio" ||
+                 name == "L1 cache hit ratio" ||
+                 name == "L2 cache hit ratio";
+        };
         for (uint32_t c = 0; c < counterCount; ++c) {
+          const std::string cName(perfCounterDescriptions[c].name);
+          if (!isDesiredPerfCounter(cName)) {
+            continue;
+          }
           perfQuerySelectedIndices.push_back(c);
           VkQueryPoolPerformanceCreateInfoKHR testPerfCI{VK_STRUCTURE_TYPE_QUERY_POOL_PERFORMANCE_CREATE_INFO_KHR};
           testPerfCI.queueFamilyIndex = computeQueueFamilyIndex;
@@ -2261,6 +2285,20 @@ HardwarePerformanceCounters VulkanContext::stopPerformanceQuery() {
           counters.l2CacheHitRatio = !std::isnan(val) ? static_cast<float>(val) : 0.0f;
         }
       }
+
+      // Guard against misindexed SQ performance counters on Mesa RADV gfx11/RDNA 3.5,
+      // where pure VALU shaders report VALU=0 alongside inflated SALU/LDS counts.
+      // Preserve rawCounters for diagnostics and valid non-SQ counters (cycles/waves/cache/VRAM).
+      if (counters.waves > 0 && counters.gpuActiveCycles > 0 &&
+          counters.valuInstructions == 0 &&
+          (counters.saluBusyPct > 25.0f || counters.ldsInstructions > 0)) {
+        counters.saluInstructions = 0;
+        counters.saluBusyPct = 0.0f;
+        counters.ldsInstructions = 0;
+        counters.valuBusyPct = 0.0f;
+        counters.vmemLoadInstructions = 0;
+        counters.vmemStoreInstructions = 0;
+      }
     }
   }
 
@@ -2570,6 +2608,70 @@ ComputeBuffer VulkanContext::createPinnedHostBuffer(size_t size, bool forUpload,
       !vmaOut.pMappedData) {
     delete vulkanBuffer;
     throw std::runtime_error("failed to allocate VMA pinned host buffer!");
+  }
+
+  vulkanBuffer->size = allocByteSize;
+  vulkanBuffer->mappedPtr = vmaOut.pMappedData;
+  VkBufferDeviceAddressInfo bdaInfo{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+  bdaInfo.buffer = vulkanBuffer->buffer;
+  vulkanBuffer->address = vkGetBufferDeviceAddress(device, &bdaInfo);
+
+  buffers[vulkanBuffer] = vulkanBuffer;
+  if (outMappedPtr) {
+    *outMappedPtr = vulkanBuffer->mappedPtr;
+  }
+  return vulkanBuffer;
+}
+
+ComputeBuffer VulkanContext::createCoherentMailboxBuffer(size_t size,
+                                                         void **outMappedPtr) {
+  if (m_vmaAllocator == VK_NULL_HANDLE) {
+    throw std::runtime_error(
+        "VMA allocator not initialized in createCoherentMailboxBuffer!");
+  }
+  auto *vulkanBuffer = new VulkanBuffer();
+  VkDeviceSize allocByteSize = std::max<VkDeviceSize>(size, 16);
+
+  VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bufferInfo.size = allocByteSize;
+  bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+  VmaAllocationInfo vmaOut{};
+  VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+  if (amdDeviceCoherentMemorySupported) {
+    VmaAllocationCreateInfo coherentCi{};
+    coherentCi.usage = VMA_MEMORY_USAGE_UNKNOWN;
+    coherentCi.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                       VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+    coherentCi.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                               VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD |
+                               VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
+    res = vmaCreateBuffer(m_vmaAllocator, &bufferInfo, &coherentCi,
+                          &vulkanBuffer->buffer, &vulkanBuffer->vmaAllocation,
+                          &vmaOut);
+  }
+
+  if (res != VK_SUCCESS || !vmaOut.pMappedData) {
+    VmaAllocationCreateInfo fallbackCi{};
+    fallbackCi.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    fallbackCi.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                       VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+    fallbackCi.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    res = vmaCreateBuffer(m_vmaAllocator, &bufferInfo, &fallbackCi,
+                          &vulkanBuffer->buffer, &vulkanBuffer->vmaAllocation,
+                          &vmaOut);
+  }
+
+  if (res != VK_SUCCESS || !vmaOut.pMappedData) {
+    delete vulkanBuffer;
+    throw std::runtime_error("failed to allocate coherent mailbox buffer!");
   }
 
   vulkanBuffer->size = allocByteSize;

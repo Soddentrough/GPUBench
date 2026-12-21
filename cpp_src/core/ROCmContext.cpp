@@ -465,7 +465,16 @@ void ROCmContext::enumerateDevices() {
       info.vendorID = 0x1002;
       info.name = prop.name;
       info.archName = prop.gcnArchName;
-      info.computeUnits = static_cast<uint32_t>(std::max(0, prop.multiProcessorCount));
+      uint32_t rawMpCount = static_cast<uint32_t>(std::max(0, prop.multiProcessorCount));
+      // On RDNA (gfx10xx/11xx/12xx), HIP multiProcessorCount reports WGPs (2 CUs each).
+      // CDNA (gfx9xx) reports CUs directly.
+      std::string archLower(prop.gcnArchName);
+      std::transform(archLower.begin(), archLower.end(), archLower.begin(), ::tolower);
+      const bool isRdnaWgp =
+          (archLower.rfind("gfx10", 0) == 0 ||
+           archLower.rfind("gfx11", 0) == 0 ||
+           archLower.rfind("gfx12", 0) == 0);
+      info.computeUnits = isRdnaWgp ? (rawMpCount * 2u) : rawMpCount;
 
       int runtimeVersion = 0;
       if (f_hipRuntimeGetVersion) {

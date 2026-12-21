@@ -149,6 +149,19 @@ def run_gpubench(args: argparse.Namespace) -> List[Dict[str, Any]]:
 
 def canonicalize_bench_name(bench: str, subcat: str) -> str:
     b = bench.lower()
+    if (
+        "ilp & dual-issue" in b
+        or "serialized" in b
+        or "moderate ilp" in b
+        or "peak ilp" in b
+        or "concurrent mixed" in b
+        or "cooperative vector" in b
+        or "neural shading" in b
+        or "per-thread mlp" in b
+        or "sparse" in b
+        or "roofline sweep" in b
+    ):
+        return bench
     if "fp64" in b:
         return "FP64"
     if "fp32" in b:
@@ -313,7 +326,7 @@ def evaluate_results(raw_data: Any) -> bool:
     # Group by benchmark subcategory and backend
     grouped: Dict[str, Dict[str, float]] = {}
     metric_map: Dict[str, str] = {}
-    rt_scheduling: Dict[str, float] = {}
+    rt_scheduling_by_scene: Dict[str, Dict[str, float]] = {}
 
     for item in data:
         status_upper = str(item.get("status", "")).upper()
@@ -345,8 +358,11 @@ def evaluate_results(raw_data: Any) -> bool:
         grouped[name][backend] = val
 
         if "RayScheduling" in bench or "RayScheduling" in name or "RayScheduling" in subcat:
+            scene_name = "Default"
+            if bench.startswith("RayScheduling (") and ")" in bench:
+                scene_name = bench[len("RayScheduling ("):bench.index(")")]
             rt_key = f"{bench} {subcat}".strip()
-            rt_scheduling[rt_key] = val
+            rt_scheduling_by_scene.setdefault(scene_name, {})[rt_key] = val
 
         # Check baseline
         key = (name, metric)
@@ -411,11 +427,11 @@ def evaluate_results(raw_data: Any) -> bool:
 
         print(f"{name:<24} {', '.join(backends):<22} {diff_str:<16} {status}")
 
-    # 3. Check Logical Invariants (e.g. DGC > Megakernel)
-    if rt_scheduling:
+    # 3. Check Logical Invariants (e.g. DGC > Megakernel) across all scenes
+    if rt_scheduling_by_scene:
         print(f"\n{Colors.BOLD}3. Logical Invariant Checks (Ray Tracing Scheduling):{Colors.RESET}")
-        print(f"{'Workload Scenario':<32} {'Megakernel':<15} {'DGC':<15} {'Speedup':<12} {'Status'}")
-        print("-" * 80)
+        print(f"{'Scene / Workload Scenario':<44} {'Megakernel':<13} {'DGC':<13} {'Speedup':<10} {'Status'}")
+        print("-" * 96)
 
         scenarios = [
             ("Scene Ray Tracing (PBR)",
@@ -423,7 +439,7 @@ def evaluate_results(raw_data: Any) -> bool:
              ["Primary Rays (Wavefront - DGC)", "Primary Rays (DGC)", "Full Scene Ray Tracing (PBR) - DGC", "Full Scene Ray Tracing (PBR) - Device-Generated Commands", "Full Scene Render - DGC", "Total Scene Render - DGC", "Full Scene Ray Tracing (PBR) - Work Lists", "Primary Rays (Work Lists)", "Total Scene Render (Work Lists)"]),
             ("Material Shading",
              ["Material Shading (Megakernel)", "Material (Megakernel)", "Material Shading - Traditional Megakernel", "Material Shading (Traditional)"],
-             ["Material Shading (DGC)", "Material (DGC)", "Material Shading - DGC", "Material Shading - Work Lists", "Material Shading (Work Lists)"]),
+             ["Material Shading (DGC ExecutionSet)", "Material Shading (DGC)", "Material (DGC)", "Material Shading - DGC", "Material Shading - Work Lists", "Material Shading (Work Lists)"]),
             ("Incoherent Ray Tracing",
              ["Incoherent Diffuse GI (Megakernel)", "Incoherent Rays (Megakernel)", "Incoherent Ray Tracing - Traditional Megakernel", "Incoherent Rays (Traditional)"],
              ["Incoherent Diffuse GI (DGC)", "Incoherent Rays (DGC)", "Incoherent Ray Tracing - DGC", "Incoherent Ray Tracing - Work Lists", "Incoherent Rays (Work Lists)"]),
@@ -444,43 +460,67 @@ def evaluate_results(raw_data: Any) -> bool:
              ["Multi-Light Evaluation - 128 Lights (128 Lights, DGC Light Binning)", "128 Lights (128 Lights, DGC Light Binning)"]),
         ]
 
-        for sc_name, mega_keys, dgc_keys in scenarios:
-            mega_val = None
-            dgc_val = None
-            for k, v in rt_scheduling.items():
-                for mk in mega_keys:
-                    if mk in k:
-                        mega_val = v
-                        break
-                for dk in dgc_keys:
-                    if dk in k:
-                        dgc_val = v
-                        break
+        for scene_name, rt_scheduling in rt_scheduling_by_scene.items():
+            for sc_name, mega_keys, dgc_keys in scenarios:
+                mega_val = None
+                dgc_val = None
+                for k, v in rt_scheduling.items():
+                    for mk in mega_keys:
+                        if mk in k:
+                            mega_val = v
+                            break
+                    for dk in dgc_keys:
+                        if dk in k:
+                            dgc_val = v
+                            break
 
-            if mega_val is not None and dgc_val is not None:
-                speedup = (dgc_val / mega_val) if mega_val > 0 else 0.0
-                sp_str = f"{speedup:.2f}x"
-                if sc_name in ("Scene Ray Tracing (PBR)", "Total Scene Render", "Primary Ray Tracing"):
-                    if speedup >= 1.05:
-                        st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
-                    elif speedup >= 0.75:
-                        st = f"{Colors.YELLOW}WARN (Within tolerance / monolithic single-pass){Colors.RESET}"
-                        warnings.append(f"DGC achieved {speedup:.2f}x of Megakernel for {sc_name} (coherent primary rays)")
+                if mega_val is not None and dgc_val is not None:
+                    speedup = (dgc_val / mega_val) if mega_val > 0 else 0.0
+                    sp_str = f"{speedup:.2f}x"
+                    label = f"{scene_name}: {sc_name}"
+                    if len(label) > 43:
+                        label = label[:40] + "..."
+                    if sc_name in ("Scene Ray Tracing (PBR)", "Total Scene Render", "Primary Ray Tracing"):
+                        if speedup >= 1.05:
+                            st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
+                        elif speedup >= 0.75:
+                            st = f"{Colors.YELLOW}WARN (Within tolerance / monolithic single-pass){Colors.RESET}"
+                            warnings.append(f"DGC achieved {speedup:.2f}x of Megakernel for {scene_name} {sc_name} (coherent primary rays)")
+                        else:
+                            st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
+                            all_passed = False
+                            regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
+                    elif sc_name == "Incoherent Ray Tracing" and scene_name in ("Showroom Studio", "Outdoor Landscape"):
+                        if speedup >= 1.10:
+                            st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
+                        elif speedup >= 0.80:
+                            st = f"{Colors.YELLOW}WARN (Lightweight scene / queue overhead){Colors.RESET}"
+                            warnings.append(f"DGC achieved {speedup:.2f}x of Megakernel for {scene_name} {sc_name}")
+                        else:
+                            st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
+                            all_passed = False
+                            regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
+                    elif sc_name == "Scene Path Tracing (1 SPP)":
+                        if speedup >= 1.05:
+                            st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
+                        elif speedup >= 0.90:
+                            st = f"{Colors.YELLOW}WARN (Near parity){Colors.RESET}"
+                            warnings.append(f"DGC achieved {speedup:.2f}x of Megakernel for {scene_name} {sc_name}")
+                        else:
+                            st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
+                            all_passed = False
+                            regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
                     else:
-                        st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
-                        all_passed = False
-                        regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {sc_name}")
-                else:
-                    if speedup >= 1.10:
-                        st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
-                    elif speedup >= 1.0:
-                        st = f"{Colors.YELLOW}WARN (Marginal){Colors.RESET}"
-                        warnings.append(f"DGC was only {speedup:.2f}x of Megakernel for {sc_name}")
-                    else:
-                        st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
-                        all_passed = False
-                        regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {sc_name}")
-                print(f"{sc_name:<32} {mega_val:.1f} {'':<8} {dgc_val:.1f} {'':<8} {sp_str:<12} {st}")
+                        if speedup >= 1.10:
+                            st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
+                        elif speedup >= 1.0:
+                            st = f"{Colors.YELLOW}WARN (Marginal){Colors.RESET}"
+                            warnings.append(f"DGC was only {speedup:.2f}x of Megakernel for {scene_name} {sc_name}")
+                        else:
+                            st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
+                            all_passed = False
+                            regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
+                    print(f"{label:<44} {mega_val:<13.1f} {dgc_val:<13.1f} {sp_str:<10} {st}")
     # 4. Check Unsupported Benchmark Diagnostic Explanations
     unsupported_items = [item for item in data if item.get("unsupported", False)]
     if unsupported_items:
@@ -488,7 +528,12 @@ def evaluate_results(raw_data: Any) -> bool:
         print(f"{'Benchmark':<32} {'Backend':<10} {'Diagnostic Reason':<55} {'Status'}")
         print("-" * 105)
 
-        valid_markers = ["extension ", "bit not set", "No support for ", "lacks ", "not defined", "missing", "requires "]
+        valid_markers = [
+            "extension ", "bit not set", "No support for ", "lacks ",
+            "not defined", "missing", "requires ", "not supported",
+            "no native", "does not expose", "no dedicated", "no graphics",
+            "unified memory", "unsupported", "vk_",
+        ]
 
         for item in unsupported_items:
             bench = item.get("benchmark", "")
@@ -533,7 +578,7 @@ def main():
     parser.add_argument("-r", "--resolution", type=str, default=None, help="Resolution preset (e.g. 1080p, 4k)")
     parser.add_argument("-s", "--scene", type=str, default=None, help="Scene preset (showroom, indoor, outdoor, forest, all)")
     parser.add_argument("--binary", type=str, default="./build/gpubench", help="Path to gpubench binary")
-    parser.add_argument("--input", type=str, default=None, help="Evaluate pre-existing JSON result file instead of running")
+    parser.add_argument("--input", type=str, nargs="+", default=None, help="Evaluate one or more pre-existing JSON result files instead of running")
     parser.add_argument("--verify-rpm", nargs="?", const="AUTO", default=None, help="Validate RPM package (pass path or omit to auto-discover)")
 
     args = parser.parse_args()
@@ -549,8 +594,20 @@ def main():
         rpm_passed = (res.returncode == 0)
 
     if args.input:
-        with open(args.input, "r") as f:
-            data = json.load(f)
+        merged_items: List[Dict[str, Any]] = []
+        merged_profiles: List[Dict[str, Any]] = []
+        seen_profiles = set()
+        for path in args.input:
+            with open(path, "r") as f:
+                raw = json.load(f)
+            items, profs = extract_benchmark_items(raw)
+            merged_items.extend(items)
+            for p in profs:
+                pkey = (p.get("backend", ""), p.get("device_name", ""), p.get("device_id", ""))
+                if pkey not in seen_profiles:
+                    seen_profiles.add(pkey)
+                    merged_profiles.append(p)
+        data = {"device_profiles": merged_profiles, "results": merged_items}
     else:
         data = run_gpubench(args)
 

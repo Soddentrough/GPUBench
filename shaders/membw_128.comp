@@ -86,9 +86,20 @@ void main() {
     } else { // Read + Write
         for (uint i = 0u; i < iters; ++i) {
             uint base = (i * 32u) * num_threads + thread_id;
-            for (uint k = 0u; k < 32u; ++k) {
-                uint idx = (base + k * num_threads) & buffer_mask;
-                OutputBuffer.outputData[idx] = InputBuffer.inputData[idx];
+            [[dont_unroll]]
+            for (uint k = 0u; k < 32u; k += 4u) {
+                uint idx0 = (base + (k + 0u) * num_threads) & buffer_mask;
+                uint idx1 = (base + (k + 1u) * num_threads) & buffer_mask;
+                uint idx2 = (base + (k + 2u) * num_threads) & buffer_mask;
+                uint idx3 = (base + (k + 3u) * num_threads) & buffer_mask;
+                vec4 v0 = InputBuffer.inputData[idx0];
+                vec4 v1 = InputBuffer.inputData[idx1];
+                vec4 v2 = InputBuffer.inputData[idx2];
+                vec4 v3 = InputBuffer.inputData[idx3];
+                OutputBuffer.outputData[idx0] = v0;
+                OutputBuffer.outputData[idx1] = v1;
+                OutputBuffer.outputData[idx2] = v2;
+                OutputBuffer.outputData[idx3] = v3;
             }
         }
     }

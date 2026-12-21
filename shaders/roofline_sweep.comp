@@ -42,10 +42,10 @@ void main() {
         vec4 a3 = v + vec4(0.375);
 
         for (uint it = 0u; it < pc.fmaBlocks; ++it) {
-            a0 = fma(a0, vec4(m), v);
-            a1 = fma(a1, vec4(m), v);
-            a2 = fma(a2, vec4(m), v);
-            a3 = fma(a3, vec4(m), v);
+            a0 = fma(vec4(m), a0, a0);
+            a1 = fma(vec4(m), a1, a1);
+            a2 = fma(vec4(m), a2, a2);
+            a3 = fma(vec4(m), a3, a3);
         }
 
         outBuf.data[i] = (a0 + a1) + (a2 + a3);

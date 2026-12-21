@@ -770,7 +770,7 @@ void InterconnectBench::PrepareConfig(uint32_t config_idx) {
     uint32_t zeros[4] = {0, 0, 0, 0};
     m_verifyOutBuf = m_vk->createBuffer(sizeof(zeros), zeros);
   } else if (config_idx == 4) {
-    m_pinnedUpload = m_vk->createPinnedHostBuffer(4096, false, &m_mappedUpload);
+    m_pinnedUpload = m_vk->createCoherentMailboxBuffer(4096, &m_mappedUpload);
     std::memset(m_mappedUpload, 0, 4096);
     uint32_t zeros[4] = {0, 0, 0, 0};
     m_verifyOutBuf = m_vk->createBuffer(sizeof(zeros), zeros);
@@ -1407,14 +1407,15 @@ void InterconnectBench::Run(uint32_t config_idx) {
     m_vk->setKernelArg(m_helperKernel, 3, sizeof(uint32_t), &count);
     m_vk->setKernelArg(m_helperKernel, 4, sizeof(uint32_t), &seed);
 
-    // Launch 1 workgroup asynchronously via dispatch (returns immediately before waitIdle)
+    // Launch 1 workgroup asynchronously via dispatch (flush immediately even if batched)
+    m_vk->endBatch();
     m_vk->dispatch(m_helperKernel, 1, 1, 1, 64, 1, 1);
 
     // Wait for GPU ready signal (state == 1)
     auto waitStart = std::chrono::steady_clock::now();
     while (atomicFlag.load(std::memory_order_acquire) != 1u) {
       if (std::chrono::steady_clock::now() - waitStart >
-          std::chrono::milliseconds(500)) {
+          std::chrono::milliseconds(250)) {
         break;
       }
     }
@@ -1426,7 +1427,7 @@ void InterconnectBench::Run(uint32_t config_idx) {
       atomicFlag.store(sendVal, std::memory_order_release);
       while (atomicFlag.load(std::memory_order_acquire) != expectReply) {
         if (std::chrono::steady_clock::now() - t0 >
-            std::chrono::milliseconds(1000)) {
+            std::chrono::milliseconds(500)) {
           break;
         }
       }

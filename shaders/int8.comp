@@ -31,10 +31,20 @@ void main() {
     const int w7 = ( 29 & 0xFF) | (( 30 & 0xFF) << 8) | (( 31 & 0xFF) << 16) | (( 32 & 0xFF) << 24);
 
     // Pack the initial dynamic vector once outside the hot loop and initialize
-    // 8 independent packed int32 registers. Each iteration updates acc0..acc7
-    // directly via dotPacked4x8EXT(acc, w) + acc so the compiler emits pure
-    // 4-operand v_dot4_i32_iu8 instructions with zero byte-packing overhead.
+    // 8 independent packed int32 accumulator registers plus 8 dynamic VGPR
+    // weight registers so ACO emits 8-byte register-operand v_dot4_i32_i8
+    // instructions instead of 12-byte inline-literal instructions.
     int base_packed = pack_i8vec4(a);
+    int w_dyn = pack_i8vec4(InOutBuffer.data[(index + 1u) & 0x1FFFu]);
+    int vw0 = w_dyn ^ w0;
+    int vw1 = w_dyn ^ w1;
+    int vw2 = w_dyn ^ w2;
+    int vw3 = w_dyn ^ w3;
+    int vw4 = w_dyn ^ w4;
+    int vw5 = w_dyn ^ w5;
+    int vw6 = w_dyn ^ w6;
+    int vw7 = w_dyn ^ w7;
+
     int acc0 = base_packed ^ 0x01010101;
     int acc1 = base_packed ^ 0x02020202;
     int acc2 = base_packed ^ 0x03030303;
@@ -44,16 +54,23 @@ void main() {
     int acc6 = base_packed ^ 0x07070707;
     int acc7 = base_packed ^ 0x08080808;
 
-    for (int i = 0; i < 16384; ++i) {
-        acc0 += dotPacked4x8EXT(acc0, w0);
-        acc1 += dotPacked4x8EXT(acc1, w1);
-        acc2 += dotPacked4x8EXT(acc2, w2);
-        acc3 += dotPacked4x8EXT(acc3, w3);
-        acc4 += dotPacked4x8EXT(acc4, w4);
-        acc5 += dotPacked4x8EXT(acc5, w5);
-        acc6 += dotPacked4x8EXT(acc6, w6);
-        acc7 += dotPacked4x8EXT(acc7, w7);
+    #define DOT4_STEP() \
+        acc0 += dotPacked4x8EXT(acc0, vw0); \
+        acc1 += dotPacked4x8EXT(acc1, vw1); \
+        acc2 += dotPacked4x8EXT(acc2, vw2); \
+        acc3 += dotPacked4x8EXT(acc3, vw3); \
+        acc4 += dotPacked4x8EXT(acc4, vw4); \
+        acc5 += dotPacked4x8EXT(acc5, vw5); \
+        acc6 += dotPacked4x8EXT(acc6, vw6); \
+        acc7 += dotPacked4x8EXT(acc7, vw7);
+
+    for (int i = 0; i < 4096; ++i) {
+        DOT4_STEP()
+        DOT4_STEP()
+        DOT4_STEP()
+        DOT4_STEP()
     }
+    #undef DOT4_STEP
 
     // Prevent optimization away — store one byte of result
     int total = acc0 + acc1 + acc2 + acc3 + acc4 + acc5 + acc6 + acc7;

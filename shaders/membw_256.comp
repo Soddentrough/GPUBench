@@ -44,51 +44,36 @@ void main() {
     } else if (activeMode == 0u) { // Read
         for (uint i = 0u; i < iters; ++i) {
             uint base = (i * 32u) * num_threads + thread_id;
-
-            vec4 data0 = InputBuffer.inputData[(base + 0u * num_threads) & buffer_mask];
-            vec4 data1 = InputBuffer.inputData[(base + 1u * num_threads) & buffer_mask];
-            vec4 data2 = InputBuffer.inputData[(base + 2u * num_threads) & buffer_mask];
-            vec4 data3 = InputBuffer.inputData[(base + 3u * num_threads) & buffer_mask];
-            vec4 data4 = InputBuffer.inputData[(base + 4u * num_threads) & buffer_mask];
-            vec4 data5 = InputBuffer.inputData[(base + 5u * num_threads) & buffer_mask];
-            vec4 data6 = InputBuffer.inputData[(base + 6u * num_threads) & buffer_mask];
-            vec4 data7 = InputBuffer.inputData[(base + 7u * num_threads) & buffer_mask];
-            vec4 data8 = InputBuffer.inputData[(base + 8u * num_threads) & buffer_mask];
-            vec4 data9 = InputBuffer.inputData[(base + 9u * num_threads) & buffer_mask];
-            vec4 data10 = InputBuffer.inputData[(base + 10u * num_threads) & buffer_mask];
-            vec4 data11 = InputBuffer.inputData[(base + 11u * num_threads) & buffer_mask];
-            vec4 data12 = InputBuffer.inputData[(base + 12u * num_threads) & buffer_mask];
-            vec4 data13 = InputBuffer.inputData[(base + 13u * num_threads) & buffer_mask];
-            vec4 data14 = InputBuffer.inputData[(base + 14u * num_threads) & buffer_mask];
-            vec4 data15 = InputBuffer.inputData[(base + 15u * num_threads) & buffer_mask];
-            vec4 data16 = InputBuffer.inputData[(base + 16u * num_threads) & buffer_mask];
-            vec4 data17 = InputBuffer.inputData[(base + 17u * num_threads) & buffer_mask];
-            vec4 data18 = InputBuffer.inputData[(base + 18u * num_threads) & buffer_mask];
-            vec4 data19 = InputBuffer.inputData[(base + 19u * num_threads) & buffer_mask];
-            vec4 data20 = InputBuffer.inputData[(base + 20u * num_threads) & buffer_mask];
-            vec4 data21 = InputBuffer.inputData[(base + 21u * num_threads) & buffer_mask];
-            vec4 data22 = InputBuffer.inputData[(base + 22u * num_threads) & buffer_mask];
-            vec4 data23 = InputBuffer.inputData[(base + 23u * num_threads) & buffer_mask];
-            vec4 data24 = InputBuffer.inputData[(base + 24u * num_threads) & buffer_mask];
-            vec4 data25 = InputBuffer.inputData[(base + 25u * num_threads) & buffer_mask];
-            vec4 data26 = InputBuffer.inputData[(base + 26u * num_threads) & buffer_mask];
-            vec4 data27 = InputBuffer.inputData[(base + 27u * num_threads) & buffer_mask];
-            vec4 data28 = InputBuffer.inputData[(base + 28u * num_threads) & buffer_mask];
-            vec4 data29 = InputBuffer.inputData[(base + 29u * num_threads) & buffer_mask];
-            vec4 data30 = InputBuffer.inputData[(base + 30u * num_threads) & buffer_mask];
-            vec4 data31 = InputBuffer.inputData[(base + 31u * num_threads) & buffer_mask];
-
-            accumulator += data0 + data1 + data2 + data3 + data4 + data5 + data6 + data7;
-            accumulator += data8 + data9 + data10 + data11 + data12 + data13 + data14 + data15;
-            accumulator += data16 + data17 + data18 + data19 + data20 + data21 + data22 + data23;
-            accumulator += data24 + data25 + data26 + data27 + data28 + data29 + data30 + data31;
+            [[dont_unroll]]
+            for (uint k = 0u; k < 32u; k += 8u) {
+                vec4 d0 = InputBuffer.inputData[(base + (k + 0u) * num_threads) & buffer_mask];
+                vec4 d1 = InputBuffer.inputData[(base + (k + 1u) * num_threads) & buffer_mask];
+                vec4 d2 = InputBuffer.inputData[(base + (k + 2u) * num_threads) & buffer_mask];
+                vec4 d3 = InputBuffer.inputData[(base + (k + 3u) * num_threads) & buffer_mask];
+                vec4 d4 = InputBuffer.inputData[(base + (k + 4u) * num_threads) & buffer_mask];
+                vec4 d5 = InputBuffer.inputData[(base + (k + 5u) * num_threads) & buffer_mask];
+                vec4 d6 = InputBuffer.inputData[(base + (k + 6u) * num_threads) & buffer_mask];
+                vec4 d7 = InputBuffer.inputData[(base + (k + 7u) * num_threads) & buffer_mask];
+                accumulator += ((d0 + d1) + (d2 + d3)) + ((d4 + d5) + (d6 + d7));
+            }
         }
     } else { // Read + Write
         for (uint i = 0u; i < iters; ++i) {
             uint base = (i * 32u) * num_threads + thread_id;
-            for (uint k = 0u; k < 32u; ++k) {
-                uint idx = (base + k * num_threads) & buffer_mask;
-                OutputBuffer.outputData[idx] = InputBuffer.inputData[idx];
+            [[dont_unroll]]
+            for (uint k = 0u; k < 32u; k += 4u) {
+                uint idx0 = (base + (k + 0u) * num_threads) & buffer_mask;
+                uint idx1 = (base + (k + 1u) * num_threads) & buffer_mask;
+                uint idx2 = (base + (k + 2u) * num_threads) & buffer_mask;
+                uint idx3 = (base + (k + 3u) * num_threads) & buffer_mask;
+                vec4 v0 = InputBuffer.inputData[idx0];
+                vec4 v1 = InputBuffer.inputData[idx1];
+                vec4 v2 = InputBuffer.inputData[idx2];
+                vec4 v3 = InputBuffer.inputData[idx3];
+                OutputBuffer.outputData[idx0] = v0;
+                OutputBuffer.outputData[idx1] = v1;
+                OutputBuffer.outputData[idx2] = v2;
+                OutputBuffer.outputData[idx3] = v3;
             }
         }
     }
