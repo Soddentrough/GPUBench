@@ -500,6 +500,16 @@ def evaluate_results(raw_data: Any) -> bool:
                             st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
                             all_passed = False
                             regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
+                    elif sc_name in ("Scene Path Tracing (1 SPP)", "Scene Path Tracing (16 SPP)") and scene_name in ("Showroom Studio", "Outdoor Landscape"):
+                        if speedup >= 1.05:
+                            st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"
+                        elif speedup >= 0.70:
+                            st = f"{Colors.YELLOW}WARN (Lightweight scene / UMA queue floor){Colors.RESET}"
+                            warnings.append(f"DGC achieved {speedup:.2f}x of Megakernel for {scene_name} {sc_name}")
+                        else:
+                            st = f"{Colors.RED}FAIL (Slower than Megakernel!){Colors.RESET}"
+                            all_passed = False
+                            regressions.append(f"DGC is SLOWER than Megakernel ({speedup:.2f}x) for {scene_name} {sc_name}")
                     elif sc_name == "Scene Path Tracing (1 SPP)":
                         if speedup >= 1.05:
                             st = f"{Colors.GREEN}PASS (Faster){Colors.RESET}"

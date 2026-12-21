@@ -3,6 +3,7 @@
 #include "IBenchmark.h"
 #include "scene/GltfScene.h"
 #include <algorithm>
+#include <array>
 #include <random>
 #include <string>
 #include <vector>
@@ -89,7 +90,7 @@ public:
   }
   bool ValidateResults(uint32_t config_idx = 0) const override;
   int GetSortWeight(uint32_t config_idx = 0) const override;
-  uint32_t GetExpectedKernelCount() const override { return 26; }
+  uint32_t GetExpectedKernelCount() const override { return 37; }
 
   uint32_t GetNumConfigs() const override { return kNumConfigs; }
   std::vector<std::string> GetAliases() const override {
@@ -379,6 +380,10 @@ private:
   ComputeKernel kernelMultiLight = nullptr;
   ComputeKernel kernelReset = nullptr;
   ComputeKernel kernelResolve = nullptr;
+  ComputeKernel kernelPtIntersectPrimary = nullptr;
+  ComputeKernel kernelPtIntersectSecondary = nullptr;
+  std::array<ComputeKernel, 8> kernelPtShadeSpecialized = {};
+  ComputeKernel kernelPtTonemap = nullptr;
 
   // Storage Buffers
   ComputeBuffer resultBuffer = nullptr;
@@ -428,6 +433,9 @@ private:
   VkIndirectCommandsLayoutEXT dgcLayoutStandard = VK_NULL_HANDLE;
   VkIndirectCommandsLayoutEXT dgcLayoutSpecialized = VK_NULL_HANDLE;
   VkIndirectExecutionSetEXT dgcExecutionSetSpecialized = VK_NULL_HANDLE;
+  VkIndirectCommandsLayoutEXT dgcLayoutPtIntersect = VK_NULL_HANDLE;
+  VkIndirectCommandsLayoutEXT dgcLayoutPtShade = VK_NULL_HANDLE;
+  VkIndirectExecutionSetEXT dgcExecutionSetPtShade = VK_NULL_HANDLE;
   ComputeBuffer dgcSequenceBuffer = nullptr;
   ComputeBuffer dgcSequenceCountBuffer = nullptr;
   ComputeBuffer dgcSpecializedSequenceBuffer = nullptr;
@@ -438,6 +446,8 @@ private:
   VulkanContext::DGCExecutionInfo dgcInfoSpecialized;
   VulkanContext::DGCExecutionInfo dgcInfoSpecializedDynamic;
   VulkanContext::DGCExecutionInfo dgcInfoOctant;
+  VulkanContext::DGCExecutionInfo dgcInfoPtIntersect;
+  VulkanContext::DGCExecutionInfo dgcInfoPtShade;
   std::vector<VulkanContext::DGCExecutionInfo> dgcBounceBatches;
   void rebuildDGCBounceBatches();
 #endif

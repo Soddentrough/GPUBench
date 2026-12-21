@@ -4326,6 +4326,270 @@ void VulkanContext::dispatchWorkListSequence(
   finishAndSubmitFrame(frame, "dispatchWorkListSequence");
 }
 
+void VulkanContext::dispatchWavefrontPathTrace(
+    ComputeKernel resetKernel_handle,
+    ComputeKernel primaryIntersectKernel_handle,
+    uint32_t primaryGridX,
+    ComputeKernel secondaryIntersectKernel_handle,
+    ComputeKernel resolveKernel_handle,
+    const std::array<ComputeKernel, 8> &shadeKernels_handles,
+    ComputeBuffer indirectBuffer,
+    uint32_t bounceDepth,
+    const uint32_t primaryPC[8],
+    const DGCExecutionInfo *dgcShadeInfo,
+    const DGCExecutionInfo *dgcIntersectInfo) {
+  auto *primKernel = getKernel(primaryIntersectKernel_handle);
+  auto *secKernel = getKernel(secondaryIntersectKernel_handle);
+  auto *resolveKernel = getKernel(resolveKernel_handle);
+  auto *shade0 = getKernel(shadeKernels_handles[0]);
+  if (!primKernel || !secKernel || !resolveKernel || !shade0)
+    return;
+
+  if (resetKernel_handle && getKernel(resetKernel_handle)) {
+    recordDispatchedKernel(resetKernel_handle);
+  }
+  recordDispatchedKernel(primaryIntersectKernel_handle);
+  recordDispatchedKernel(secondaryIntersectKernel_handle);
+  recordDispatchedKernel(resolveKernel_handle);
+  for (uint32_t m = 0; m < 8u; ++m) {
+    if (shadeKernels_handles[m]) {
+      recordDispatchedKernel(shadeKernels_handles[m]);
+    }
+  }
+
+  auto &frame = inFlightFrames[currentFrameIndex];
+  if (!m_inBatch || !m_batchCmdRecording) {
+    waitForFrameFence(
+        frame, 30'000'000'000ULL,
+        "GPU dispatch timed out (>30 s) — aborting benchmark to prevent amdgpu TDR crash.");
+
+    vkResetCommandBuffer(frame.commandBuffer, 0);
+
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(frame.commandBuffer, &beginInfo);
+    maybeBeginPerfQuery(frame.commandBuffer);
+    maybeBeginTiming(frame.commandBuffer);
+    if (m_inBatch) {
+      m_batchCmdRecording = true;
+      m_batchDispatchCount = 0;
+    }
+  } else if (m_batchDispatchCount > 0) {
+    cmdPipelineMemoryBarrier2(
+        frame.commandBuffer,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+  }
+
+  if (resetKernel_handle && (!m_inBatch || m_batchDispatchCount == 0)) {
+    auto *resetKernel = getKernel(resetKernel_handle);
+    if (resetKernel) {
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        resetKernel->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              resetKernel->pipelineLayout, 0, 1,
+                              &resetKernel->descriptorSet, 0, nullptr);
+      vkCmdDispatch(frame.commandBuffer, 1, 1, 1);
+
+      cmdPipelineMemoryBarrier2(
+          frame.commandBuffer,
+          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+  }
+
+  const bool useDgcShade =
+      (dgcShadeInfo != nullptr) && isDGCSupported() &&
+      (vkCmdExecuteGeneratedCommandsEXT_ptr != nullptr) &&
+      (dgcShadeInfo->layout != VK_NULL_HANDLE) &&
+      (dgcShadeInfo->executionSet != VK_NULL_HANDLE);
+  const bool useDgcIntersect =
+      (dgcIntersectInfo != nullptr) && isDGCSupported() &&
+      (vkCmdExecuteGeneratedCommandsEXT_ptr != nullptr) &&
+      (dgcIntersectInfo->layout != VK_NULL_HANDLE);
+  VkBuffer vkIndirect = indirectBuffer ? getVkBuffer(indirectBuffer) : VK_NULL_HANDLE;
+
+  for (uint32_t b = 0u; b <= bounceDepth; ++b) {
+    // 1. Intersect pass (b == 0 primary, b > 0 compacted secondary ray queue)
+    if (b == 0u) {
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        primKernel->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              primKernel->pipelineLayout, 0, 1,
+                              &primKernel->descriptorSet, 0, nullptr);
+      vkCmdPushConstants(frame.commandBuffer, primKernel->pipelineLayout,
+                         VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                         sizeof(uint32_t) * 8u, primaryPC);
+      vkCmdDispatch(frame.commandBuffer, primaryGridX, 1, 1);
+    } else if (useDgcIntersect) {
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        secKernel->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              secKernel->pipelineLayout, 0, 1,
+                              &secKernel->descriptorSet, 0, nullptr);
+
+      VkGeneratedCommandsPipelineInfoEXT pipeInfo{
+          VK_STRUCTURE_TYPE_GENERATED_COMMANDS_PIPELINE_INFO_EXT};
+      pipeInfo.pipeline = secKernel->pipeline;
+
+      VkGeneratedCommandsInfoEXT genCmds{
+          VK_STRUCTURE_TYPE_GENERATED_COMMANDS_INFO_EXT};
+      genCmds.pNext = &pipeInfo;
+      genCmds.shaderStages = VK_SHADER_STAGE_COMPUTE_BIT;
+      genCmds.indirectExecutionSet = VK_NULL_HANDLE;
+      genCmds.indirectCommandsLayout = dgcIntersectInfo->layout;
+      genCmds.indirectAddress =
+          getBufferDeviceAddress(dgcIntersectInfo->sequenceBuffer) +
+          dgcIntersectInfo->sequenceBufferOffset;
+      genCmds.indirectAddressSize = dgcIntersectInfo->sequenceBufferSize;
+      genCmds.preprocessAddress =
+          getBufferDeviceAddress(dgcIntersectInfo->preprocessBuffer);
+      genCmds.preprocessSize = dgcIntersectInfo->preprocessBufferSize;
+      genCmds.maxSequenceCount = 1u;
+      genCmds.sequenceCountAddress =
+          dgcIntersectInfo->sequenceCountBuffer
+              ? (getBufferDeviceAddress(dgcIntersectInfo->sequenceCountBuffer) +
+                 dgcIntersectInfo->sequenceCountBufferOffset)
+              : 0;
+      genCmds.maxDrawCount = 0;
+
+      vkCmdExecuteGeneratedCommandsEXT_ptr(frame.commandBuffer, VK_FALSE, &genCmds);
+    } else {
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        secKernel->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              secKernel->pipelineLayout, 0, 1,
+                              &secKernel->descriptorSet, 0, nullptr);
+      uint32_t secPC[8] = {
+          primaryPC[0], b, primaryPC[2], primaryPC[3],
+          primaryPC[4], primaryPC[5], primaryPC[6], primaryPC[7]
+      };
+      vkCmdPushConstants(frame.commandBuffer, secKernel->pipelineLayout,
+                         VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                         sizeof(secPC), secPC);
+      VkDeviceSize off = static_cast<VkDeviceSize>(16u + (b & 1u)) * sizeof(uint32_t) * 3u;
+      vkCmdDispatchIndirect(frame.commandBuffer, vkIndirect, off);
+    }
+
+    // 2. Resolve material queues 0..7 -> DGC ExecutionSet (+ legacy indirectCmds[0..7])
+    cmdPipelineMemoryBarrier2(
+        frame.commandBuffer,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                      resolveKernel->pipeline);
+    vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            resolveKernel->pipelineLayout, 0, 1,
+                            &resolveKernel->descriptorSet, 0, nullptr);
+    struct { uint32_t resetQueue; uint32_t dgcMode; uint32_t bounceIndex; } rpcMat{0xFFFFFFFFu, 8u, b};
+    vkCmdPushConstants(frame.commandBuffer, resolveKernel->pipelineLayout,
+                       VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(rpcMat), &rpcMat);
+    vkCmdDispatch(frame.commandBuffer, 1, 1, 1);
+
+    cmdPipelineMemoryBarrier2(
+        frame.commandBuffer,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
+            VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT |
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+            VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_EXT |
+            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+    // 3. Shade specialized material pipelines 0..7
+    if (useDgcShade) {
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        shade0->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              shade0->pipelineLayout, 0, 1,
+                              &shade0->descriptorSet, 0, nullptr);
+
+      VkGeneratedCommandsInfoEXT genCmds{
+          VK_STRUCTURE_TYPE_GENERATED_COMMANDS_INFO_EXT};
+      genCmds.shaderStages = VK_SHADER_STAGE_COMPUTE_BIT;
+      genCmds.indirectExecutionSet = dgcShadeInfo->executionSet;
+      genCmds.indirectCommandsLayout = dgcShadeInfo->layout;
+      genCmds.indirectAddress =
+          getBufferDeviceAddress(dgcShadeInfo->sequenceBuffer) +
+          dgcShadeInfo->sequenceBufferOffset;
+      genCmds.indirectAddressSize = dgcShadeInfo->sequenceBufferSize;
+      genCmds.preprocessAddress =
+          getBufferDeviceAddress(dgcShadeInfo->preprocessBuffer);
+      genCmds.preprocessSize = dgcShadeInfo->preprocessBufferSize;
+      genCmds.maxSequenceCount = 8u;
+      genCmds.sequenceCountAddress =
+          dgcShadeInfo->sequenceCountBuffer
+              ? (getBufferDeviceAddress(dgcShadeInfo->sequenceCountBuffer) +
+                 dgcShadeInfo->sequenceCountBufferOffset)
+              : 0;
+      genCmds.maxDrawCount = 0;
+
+      vkCmdExecuteGeneratedCommandsEXT_ptr(frame.commandBuffer, VK_FALSE, &genCmds);
+    } else {
+      for (uint32_t m = 0u; m < 8u; ++m) {
+        VulkanKernel *kShade = getKernel(shadeKernels_handles[m]);
+        if (!kShade) continue;
+        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                          kShade->pipeline);
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                kShade->pipelineLayout, 0, 1,
+                                &kShade->descriptorSet, 0, nullptr);
+        uint32_t shadePC[8] = {
+            m, b, primaryPC[2], primaryPC[3],
+            primaryPC[4], primaryPC[5], primaryPC[6], primaryPC[7]
+        };
+        vkCmdPushConstants(frame.commandBuffer, kShade->pipelineLayout,
+                           VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                           sizeof(shadePC), shadePC);
+        VkDeviceSize off = static_cast<VkDeviceSize>(m) * sizeof(uint32_t) * 3u;
+        vkCmdDispatchIndirect(frame.commandBuffer, vkIndirect, off);
+      }
+    }
+
+    // 4. Resolve surviving secondary ray queue 8 -> next bounce Intersect
+    if (b < bounceDepth) {
+      cmdPipelineMemoryBarrier2(
+          frame.commandBuffer,
+          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+      vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        resolveKernel->pipeline);
+      vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              resolveKernel->pipelineLayout, 0, 1,
+                              &resolveKernel->descriptorSet, 0, nullptr);
+      struct { uint32_t resetQueue; uint32_t dgcMode; uint32_t bounceIndex; } rpcRay{0xFFFFFFFFu, 9u, b + 1u};
+      vkCmdPushConstants(frame.commandBuffer, resolveKernel->pipelineLayout,
+                         VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(rpcRay), &rpcRay);
+      vkCmdDispatch(frame.commandBuffer, 1, 1, 1);
+
+      cmdPipelineMemoryBarrier2(
+          frame.commandBuffer,
+          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+          VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
+              VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT |
+              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+          VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+              VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_EXT |
+              VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+  }
+
+  if (m_inBatch) {
+    m_batchDispatchCount++;
+    return;
+  }
+
+  finishAndSubmitFrame(frame, "dispatchWavefrontPathTrace");
+}
+
 void VulkanContext::dispatchRayTracingIndirect(ComputeKernel kernel_handle,
                                              ComputeBuffer indirectBuffer,
                                              VkDeviceSize offset) {

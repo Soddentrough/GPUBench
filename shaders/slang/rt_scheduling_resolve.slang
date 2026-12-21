@@ -7,7 +7,7 @@ import rt_types;
 
 struct ResolvePC {
     uint resetQueue;
-    uint dgcMode; // 0: legacy, 1: standard DGC, 2: consolidated octant, 3: ping-pong bounce, 4: shadows, 5: single light, 6: 128 lights, 7: G-buffer normals
+    uint dgcMode; // 0: legacy, 1: standard DGC, 2: consolidated octant, 3: ping-pong bounce, 4: shadows, 5: single light, 6: 128 lights, 7: G-buffer normals, 8: PT material ExecutionSet, 9: PT secondary intersect
     uint bounceIndex;
 };
 
@@ -16,6 +16,78 @@ struct ResolvePC {
 [numthreads(32, 1, 1)]
 void main(uint3 lid : SV_GroupThreadID) {
     uint id = lid.x;
+
+    if (rpc.dgcMode == 8u) {
+        // Resolve Path Tracing Material Queues 0..7 -> DGC ExecutionSet (+ indirectCmds[0..7])
+        bool isActive = false;
+        uint count = 0u;
+        if (id < 8u) {
+            count = wlLoadCounter(worklist, id);
+            wlStoreCounter(worklist, id, 0u);
+            wlStoreSnapshot(worklist, id, count);
+            uint prevFast = (rpc.bounceIndex == 0u) ? 0u : wlLoadFastSnap(worklist, id);
+            wlStoreFastSnap(worklist, id, prevFast + count);
+
+            uint wg = (count + 31u) / 32u;
+            indirectCmds[id].x = wg;
+            indirectCmds[id].y = (count > 0u) ? 1u : 0u;
+            indirectCmds[id].z = (count > 0u) ? 1u : 0u;
+            isActive = (count > 0u);
+        }
+
+        uint activeMask = isActive ? 1u : 0u;
+        uint slot = WavePrefixSum(activeMask);
+        uint totalActive = WaveActiveSum(activeMask);
+
+        if (isActive) {
+            DGCSequenceItem item = dgcData[28];
+            item.pipelineIndex = id;
+            item.pc[0] = id;
+            item.pc[1] = rpc.bounceIndex;
+            item.pc[2] = wlLoadSeed(worklist);
+            item.pc[3] = wlLoadMeta(worklist);
+            item.cmdX = (count + 31u) / 32u;
+            item.cmdY = 1u;
+            item.cmdZ = 1u;
+            dgcData[32u + slot] = item;
+        }
+
+        if (id == 0u) {
+            dgcCount[0] = totalActive;
+        }
+        return;
+    }
+
+    if (rpc.dgcMode == 9u) {
+        // Resolve Path Tracing Next-Bounce Active Ray Queue 8 -> Secondary Intersect
+        if (id == 0u) {
+            uint count = wlLoadCounter(worklist, 8u);
+            wlStoreCounter(worklist, 8u, 0u);
+            wlStoreSnapshot(worklist, 8u, count);
+
+            uint wg = (count + 31u) / 32u;
+            uint indSlot = 16u + (rpc.bounceIndex & 1u);
+            indirectCmds[indSlot].x = wg;
+            indirectCmds[indSlot].y = (count > 0u) ? 1u : 0u;
+            indirectCmds[indSlot].z = (count > 0u) ? 1u : 0u;
+
+            if (count > 0u) {
+                DGCSequenceItem item = dgcData[29];
+                item.pc[1] = rpc.bounceIndex;
+                item.pc[2] = wlLoadSeed(worklist);
+                item.pc[3] = wlLoadMeta(worklist);
+                item.cmdX = wg;
+                item.cmdY = 1u;
+                item.cmdZ = 1u;
+                dgcData[32] = item;
+                dgcCount[0] = 1u;
+            } else {
+                dgcCount[0] = 0u;
+            }
+        }
+        return;
+    }
+
     uint bank = (rpc.bounceIndex & 1u);
     uint baseQ = bank * 8u;
     bool pingPong = (rpc.dgcMode == 3u || rpc.dgcMode == 7u) || (rpc.resetQueue != 0xFFFFFFFFu) || (rpc.bounceIndex > 0u);

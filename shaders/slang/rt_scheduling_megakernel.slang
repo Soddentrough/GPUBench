@@ -58,7 +58,7 @@ void main(uint3 gid : SV_DispatchThreadID, uint gidx : SV_GroupIndex, uint3 wgid
     RayQuery<RAY_FLAG_NONE> rq;
 
     if (mode == 1u) {
-        // Multi-Bounce Path Tracing with Russian Roulette & Progressive Radiance Accumulation
+        // Multi-Bounce Path Tracing with full 8-archetype BSDF divergence on every bounce
         uint sampleIdx = pc.sampleIdx;
         uint totalSpp = max(1u, pc.spp);
         uint ptRng = pixelIdx + pc.seed;
@@ -69,202 +69,56 @@ void main(uint3 gid : SV_DispatchThreadID, uint gidx : SV_GroupIndex, uint3 wgid
         }
         float3 curDir = makePrimaryRayDir(cam, px_u, py_u, pc.width, pc.height, jitter);
         float3 curOrigin = cam.pos;
-
-        threadRays++;
-        bool hitFound = false;
-        float t = 0.0;
-        uint primId = 0u;
-        float2 rawBary = float2(0.0);
-        {
-            RayDesc ray = { curOrigin, tMinPrimary, curDir, tMaxPrimary };
-            rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_OPAQUE, 0xFFu, ray);
-            while (rq.Proceed()) {}
-            if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                hitFound = true;
-                t = rq.CommittedRayT();
-                primId = rq.CommittedPrimitiveIndex();
-                rawBary = rq.CommittedTriangleBarycentrics();
-            }
-        }
-
+        float3 throughput = float3(1.0);
         float3 sampleRadiance = float3(0.0);
-        if (hitFound) {
+        float rayOffset = (pc.isGltf != 0u) ? 0.05 : 0.005;
+        uint maxBounces = max(1u, pc.bounces);
+
+        for (uint b = 0u; b < maxBounces; ++b) {
+            threadRays++;
+            bool hitFound = false;
+            float hitT = 0.0;
+            uint primId = 0u;
+            float2 rawBary = float2(0.0);
+            {
+                RayDesc ray = { curOrigin, (b == 0u) ? tMinPrimary : rayOffset, curDir, tMaxPrimary };
+                rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_OPAQUE, 0xFFu, ray);
+                while (rq.Proceed()) {}
+                if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                    hitFound = true;
+                    hitT = rq.CommittedRayT();
+                    primId = rq.CommittedPrimitiveIndex();
+                    rawBary = rq.CommittedTriangleBarycentrics();
+                }
+            }
+
+            if (!hitFound) {
+                sampleRadiance += throughput * evalSky(pc.sceneType, curDir);
+                break;
+            }
+
             threadHits++;
-            float3 hitPos = curOrigin + curDir * t;
-            float3 normal = computeSmoothNormal(vbuf, pc.sceneType, pc.isGltf, primId, hitPos, curDir, rawBary);
+            float3 hitPos = curOrigin + curDir * hitT;
+            uint bounceRng = (b == 0u) ? ptRng : (pixelIdx + pc.seed + b * 1337u);
+            float3 directAndEmissive;
+            float3 bsdfWeight;
+            float3 nextOrigin;
+            float3 nextDir;
+            bool terminatePath;
+            evalPathTraceHit(
+                topLevelAS, rq, vbuf, matBuf, triMatBuf, texHeaders, texPixels,
+                pc.sceneType, pc.isGltf, b, 0xFFFFFFFFu,
+                hitPos, primId, rawBary, curDir, bounceRng,
+                directAndEmissive, bsdfWeight, nextOrigin, nextDir, terminatePath,
+                false, float3(0.0, 1.0, 0.0));
 
-            float u1 = randFloat(ptRng);
-            float u2 = randFloat(ptRng);
-            float3 nextDir = alignToNormal(cosineSampleHemisphere(u1, u2), normal);
-
-            float3 albedo = float3(0.72);
-            float3 emissive = float3(0.0);
-            float metallic = 0.0;
-            float roughness = 0.5;
-            float transmission = 0.0;
-            uint archetype = 0u;
-
-            if (pc.isGltf != 0u) {
-                float2 bary = unpackUnorm2x16_spv(packUnorm2x16_spv(rawBary));
-                float2 uv = unpackGltfUV(vbuf, primId, bary);
-                uint matId = triMatBuf[primId];
-                GltfMaterialGpu mat = matBuf[matId];
-                albedo = mat.baseColorFactor.rgb;
-                if (mat.baseColorTexIdx >= 0) {
-                    albedo *= pow(sampleTexture(texHeaders, texPixels, uint(mat.baseColorTexIdx), uv).rgb, float3(2.2));
-                }
-                if (mat.emissiveTexIdx >= 0) {
-                    emissive = pow(sampleTexture(texHeaders, texPixels, uint(mat.emissiveTexIdx), uv).rgb, float3(2.2)) * mat.emissiveFactor.rgb;
-                }
-                metallic = mat.metallicFactor;
-                roughness = mat.roughnessFactor;
-                transmission = mat.transmissionFactor;
-                archetype = mat.archetype;
-            } else {
-                uint matId = computeMaterialId(pc.sceneType, primId, hitPos, normal);
-                archetype = matId;
-                albedo = getSceneArchetypeAlbedo(pc.sceneType, archetype);
+            sampleRadiance += throughput * directAndEmissive;
+            if (terminatePath || (b + 1u >= maxBounces)) {
+                break;
             }
-
-            float3 directLight = float3(0.0);
-            float3 throughput = albedo;
-            float rayOffset = (pc.isGltf != 0u) ? 0.05 : 0.005;
-            float3 bOrigin = hitPos + normal * rayOffset;
-            float3 bDir = nextDir;
-            bool terminatePath = false;
-
-            if (transmission > 0.5 || archetype == 2u) {
-                float3 cabinInterior = float3(0.02, 0.025, 0.03);
-                float3 R = reflect(curDir, normal);
-                float3 envRefl = evalStudioEnvironment(R);
-                float cosTheta = clamp(dot(-curDir, normal), 0.0, 1.0);
-                float F = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
-                directLight = lerp(cabinInterior, envRefl, F);
-                throughput = float3(0.0);
-                terminatePath = true;
-            } else {
-                if (pc.sceneType == SCENE_SHOWROOM_STUDIO) {
-                    for (int i = 0; i < 3; ++i) {
-                        float3 sDir, sCol;
-                        getStudioLight(i, sDir, sCol);
-                        float sNdotL = max(0.0, dot(normal, sDir));
-                        if (sNdotL > 0.0) {
-                            if (!traceShadowRay(topLevelAS, rq, hitPos, normal, sDir, 5000.0)) {
-                                if (pc.isGltf != 0u) {
-                                    directLight += evaluateCookTorranceGGX(albedo, roughness, metallic, normal, -curDir, sDir, sCol);
-                                } else {
-                                    directLight += (albedo / 3.14159) * sCol * sNdotL;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    float3 sunDir, sunColor;
-                    getSceneSunParams(pc.sceneType, sunDir, sunColor);
-                    float NdotL = max(0.0, dot(normal, sunDir));
-                    if (NdotL > 0.0) {
-                        if (!traceShadowRay(topLevelAS, rq, hitPos, normal, sunDir, (pc.isGltf != 0u) ? 5000.0 : 2000.0)) {
-                            if (pc.isGltf != 0u) {
-                                directLight = evaluateCookTorranceGGX(albedo, roughness, metallic, normal, -curDir, sunDir, sunColor);
-                            } else {
-                                directLight = (albedo / 3.14159) * sunColor * NdotL;
-                            }
-                        }
-                    }
-                }
-
-                if (pc.sceneType == SCENE_INDOOR_ATRIUM) {
-                    for (int li = 0; li < 3; ++li) {
-                        float3 lPos, lCol;
-                        getAtriumLantern(li, lPos, lCol);
-                        float3 toL = lPos - hitPos;
-                        float d2 = dot(toL, toL);
-                        float d = sqrt(d2);
-                        float3 L = toL / max(d, 0.001);
-                        float lNdotL = max(0.0, dot(normal, L));
-                        if (lNdotL > 0.0) {
-                            if (!traceShadowRay(topLevelAS, rq, hitPos, normal, L, d - 0.1)) {
-                                float atten = 1.0 / (1.0 + 0.000004 * d2);
-                                directLight += (albedo / 3.14159) * lCol * atten * lNdotL;
-                            }
-                        }
-                    }
-                }
-
-                if (metallic > 0.1 && u2 < metallic) {
-                    float3 refl = reflect(curDir, normal);
-                    float3 jitterVec = (float3(u1, u2, frac(u1 * 31.7)) * 2.0 - 1.0) * (roughness * 0.4);
-                    bDir = normalize(refl + jitterVec);
-                    if (dot(bDir, normal) <= 0.0) bDir = refl;
-                    throughput = lerp(float3(0.04), albedo, metallic);
-                } else {
-                    bDir = nextDir;
-                    throughput = (1.0 - metallic) * albedo;
-                }
-                bDir = quantizeOctDir(bDir);
-            }
-
-            float3 indirectRadiance = float3(0.0);
-            uint maxBounces = pc.bounces;
-            for (uint b = 1u; !terminatePath && b < maxBounces; ++b) {
-                threadRays++;
-                bool bHit = false;
-                float b_t = 0.0;
-                uint b_primId = 0u;
-                float2 b_bary = float2(0.0);
-                {
-                    RayDesc bRay = { bOrigin, rayOffset, bDir, tMaxPrimary };
-                    rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_OPAQUE, 0xFFu, bRay);
-                    while (rq.Proceed()) {}
-                    if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                        bHit = true;
-                        b_t = rq.CommittedRayT();
-                        b_primId = rq.CommittedPrimitiveIndex();
-                        b_bary = rq.CommittedTriangleBarycentrics();
-                    }
-                }
-
-                if (bHit) {
-                    threadHits++;
-                    float3 b_hitPos = bOrigin + bDir * b_t;
-                    float3 b_normal = computeSmoothNormal(vbuf, pc.sceneType, pc.isGltf, b_primId, b_hitPos, bDir, b_bary);
-
-                    float3 b_albedo = float3(0.72);
-                    if (pc.isGltf != 0u) {
-                        float2 b_ubary = unpackUnorm2x16_spv(packUnorm2x16_spv(b_bary));
-                        float2 b_uv = unpackGltfUV(vbuf, b_primId, b_ubary);
-                        uint b_matId = triMatBuf[b_primId];
-                        GltfMaterialGpu b_mat = matBuf[b_matId];
-                        b_albedo = b_mat.baseColorFactor.rgb;
-                        if (b_mat.baseColorTexIdx >= 0) {
-                            b_albedo *= pow(sampleTexture(texHeaders, texPixels, uint(b_mat.baseColorTexIdx), b_uv).rgb, float3(2.2));
-                        }
-                    } else {
-                        uint b_matId = computeMaterialId(pc.sceneType, b_primId, b_hitPos, b_normal);
-                        b_albedo = getSceneArchetypeAlbedo(pc.sceneType, b_matId);
-                    }
-
-                    indirectRadiance += throughput * evalPathBounceDirectLight(topLevelAS, rq, pc.sceneType, pc.isGltf, b_hitPos, b_normal, b_albedo, true);
-
-                    if (b + 1u < maxBounces) {
-                        uint bRng = pixelIdx + pc.seed + b * 1337u;
-                        if (b >= 2u && randFloat(bRng) < 0.4) break;
-
-                        throughput *= b_albedo;
-                        float b_u1 = randFloat(bRng);
-                        float b_u2 = randFloat(bRng);
-                        float3 nextBDir = alignToNormal(cosineSampleHemisphere(b_u1, b_u2), b_normal);
-                        bDir = quantizeOctDir(nextBDir);
-                        bOrigin = b_hitPos + b_normal * rayOffset;
-                    }
-                } else {
-                    indirectRadiance += throughput * evalSky(pc.sceneType, bDir);
-                    break;
-                }
-            }
-            sampleRadiance = emissive + directLight + indirectRadiance;
-        } else {
-            sampleRadiance = evalSky(pc.sceneType, curDir);
+            throughput = quantizeFp16Rgb(throughput * bsdfWeight);
+            curOrigin = nextOrigin;
+            curDir = nextDir;
         }
 
         if (pc.dumpRenders != 0u) {

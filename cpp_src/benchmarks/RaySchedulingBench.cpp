@@ -550,7 +550,7 @@ const char *RaySchedulingBench::GetDescription(uint32_t config_idx) const {
   if (config_idx <= 3u)
     return "Divergent 8-archetype PBR BSDF shading stage comparing monolithic Megakernel branching against 8x Legacy Indirect dispatches, single-call DGC ExecutionSet, and RTP+SER.";
   if (config_idx >= 4u && config_idx <= 8u)
-    return "Multi-bounce Monte Carlo path tracing comparing Megakernel, RTP+SER, and octant-sorted Wavefront DGC.";
+    return "Multi-bounce Monte Carlo path tracing with 8-archetype BSDF divergence on every bounce, comparing Megakernel, RTP+SER, and decoupled Wavefront DGC ExecutionSet.";
   if (config_idx >= 9u && config_idx <= 11u)
     return "Primary ray cast and G-buffer normal evaluation comparing Compute Megakernel, Ray Tracing Pipeline (RTP), and RTP + SER.";
   if (config_idx == 12u || config_idx == 13u)
@@ -600,9 +600,9 @@ BenchmarkExplanation RaySchedulingBench::GetExplanation(uint32_t config_idx) con
     };
   case 5u:
     return {
-      "Full multi-bounce path tracing using octant-sorted Wavefront DGC (" + std::to_string(samplesPerPixel) + " SPP).",
-      "Tests how much real-world path-tracing FPS improves when incoherent bounce rays are sorted by direction/material into coherent DGC dispatches.",
-      "Multi-bounce wavefront path tracer sorting active rays into directional/material bins and launching bounce passes via DGC."
+      "Full multi-bounce path tracing using decoupled Wavefront Intersect + 8-archetype DGC ExecutionSet Shading (" + std::to_string(samplesPerPixel) + " SPP).",
+      "Models modern real-time wavefront path tracers: compacts active rays with 4-byte material indirection indices and dispatches specialized BSDF microkernels per bounce.",
+      "Per-bounce Intersect -> Resolve -> 1x DGC ExecutionSet specialized BSDF Shade[0..7] -> compacted surviving ray queue (zero VRAM octant scatter)."
     };
   case 6u:
     return {
@@ -618,9 +618,9 @@ BenchmarkExplanation RaySchedulingBench::GetExplanation(uint32_t config_idx) con
     };
   case 8u:
     return {
-      "Sustained 16-SPP multi-bounce Wavefront DGC path tracing with octant sorting.",
-      "Quantifies cumulative frame-time savings of wavefront ray sorting across 16 samples per pixel.",
-      "16-pass accumulated octant-sorted Wavefront DGC path tracer."
+      "Sustained 16-SPP multi-bounce Wavefront DGC ExecutionSet path tracing with 4-byte material index queues.",
+      "Quantifies cumulative frame-time savings of decoupled material-specialized wavefront shading across 16 samples per pixel.",
+      "16-pass accumulated decoupled Wavefront DGC ExecutionSet path tracer."
     };
   case 9u:
     return {
@@ -1152,6 +1152,44 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
   vContext->setKernelArg(kernelMultiLight, 7, texHeaderBuffer);
   vContext->setKernelArg(kernelMultiLight, 8, texPixelBuffer);
 
+  // Wavefront Path Tracing kernels (Decoupled Intersect -> 8-archetype Shade -> Tonemap)
+  const std::string ptIntersectPath = (kdir / "vulkan" / "rt_scheduling_pt_intersect.comp").string();
+  kernelPtIntersectPrimary = vContext->createKernelWithSpec(ptIntersectPath, "main", 7, 0, 0u);
+  vContext->setKernelAS(kernelPtIntersectPrimary, 0, (AccelerationStructure)sceneTlas);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 1, resultBuffer);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 2, workListBuffer);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 3, fbWorkList);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 4, vertexBuffer);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 5, materialBuffer);
+  vContext->setKernelArg(kernelPtIntersectPrimary, 6, triangleMaterialBuffer);
+
+  kernelPtIntersectSecondary = vContext->createKernelWithSpec(ptIntersectPath, "main", 7, 0, 1u);
+  vContext->setKernelAS(kernelPtIntersectSecondary, 0, (AccelerationStructure)sceneTlas);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 1, resultBuffer);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 2, workListBuffer);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 3, fbWorkList);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 4, vertexBuffer);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 5, materialBuffer);
+  vContext->setKernelArg(kernelPtIntersectSecondary, 6, triangleMaterialBuffer);
+
+  const std::string ptShadePath = (kdir / "vulkan" / "rt_scheduling_pt_shade.comp").string();
+  for (uint32_t arch = 0u; arch < 8u; ++arch) {
+    kernelPtShadeSpecialized[arch] = vContext->createKernelWithSpec(ptShadePath, "main", 9, 0, arch);
+    vContext->setKernelAS(kernelPtShadeSpecialized[arch], 0, (AccelerationStructure)sceneTlas);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 1, resultBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 2, workListBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 3, fbWorkList);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 4, vertexBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 5, materialBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 6, triangleMaterialBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 7, texHeaderBuffer);
+    vContext->setKernelArg(kernelPtShadeSpecialized[arch], 8, texPixelBuffer);
+  }
+
+  kernelPtTonemap = vContext->createKernel(
+      (kdir / "vulkan" / "rt_scheduling_pt_tonemap.comp").string(), "main", 1);
+  vContext->setKernelArg(kernelPtTonemap, 0, fbWorkList);
+
   // Load RTP Baseline Pipeline
   try {
     kernelRTP = vContext->createRTPipeline(
@@ -1342,6 +1380,16 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
 
       dgcLayoutStandard = vContext->createIndirectCommandsLayout(layoutInfoStd);
 
+      // 1b. Wavefront Path Tracing Secondary Intersect IndirectCommandsLayout
+      VkIndirectCommandsLayoutCreateInfoEXT layoutInfoPtIsect{VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_CREATE_INFO_EXT};
+      layoutInfoPtIsect.shaderStages = VK_SHADER_STAGE_COMPUTE_BIT;
+      layoutInfoPtIsect.indirectStride = sizeof(uint32_t) * 12; // 48 bytes
+      layoutInfoPtIsect.pipelineLayout = vContext->getVkPipelineLayout(kernelPtIntersectSecondary);
+      layoutInfoPtIsect.tokenCount = 2;
+      layoutInfoPtIsect.pTokens = tokensStd;
+
+      dgcLayoutPtIntersect = vContext->createIndirectCommandsLayout(layoutInfoPtIsect);
+
       // 2. Specialized IndirectCommandsLayout & ExecutionSet (only if driver supports compute pipeline binding in DGC)
       if (vContext->isDGCExecutionSetSupported()) {
         try {
@@ -1386,6 +1434,30 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
           for (uint32_t m = 0; m < 8; ++m) {
             vContext->updateIndirectExecutionSetPipeline(dgcExecutionSetSpecialized, m, kernelMaterialSpecialized[m]);
           }
+
+          // 3b. Wavefront Path Tracing Shade IndirectCommandsLayout & ExecutionSet (8 specialized BSDF pipelines)
+          VkIndirectCommandsLayoutCreateInfoEXT layoutInfoPtShade{VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_CREATE_INFO_EXT};
+          layoutInfoPtShade.shaderStages = VK_SHADER_STAGE_COMPUTE_BIT;
+          layoutInfoPtShade.indirectStride = sizeof(uint32_t) * 12; // 48 bytes
+          layoutInfoPtShade.pipelineLayout = vContext->getVkPipelineLayout(kernelPtShadeSpecialized[0]);
+          layoutInfoPtShade.tokenCount = 3;
+          layoutInfoPtShade.pTokens = tokensSpec;
+
+          dgcLayoutPtShade = vContext->createIndirectCommandsLayout(layoutInfoPtShade);
+
+          VkIndirectExecutionSetPipelineInfoEXT iesPtPipeInfo{VK_STRUCTURE_TYPE_INDIRECT_EXECUTION_SET_PIPELINE_INFO_EXT};
+          iesPtPipeInfo.initialPipeline = vContext->getVkPipeline(kernelPtShadeSpecialized[0]);
+          iesPtPipeInfo.maxPipelineCount = 8;
+
+          VkIndirectExecutionSetCreateInfoEXT iesPtInfo{VK_STRUCTURE_TYPE_INDIRECT_EXECUTION_SET_CREATE_INFO_EXT};
+          iesPtInfo.type = VK_INDIRECT_EXECUTION_SET_INFO_TYPE_PIPELINES_EXT;
+          iesPtInfo.info.pPipelineInfo = &iesPtPipeInfo;
+
+          dgcExecutionSetPtShade = vContext->createIndirectExecutionSet(iesPtInfo);
+          for (uint32_t m = 0; m < 8; ++m) {
+            vContext->updateIndirectExecutionSetPipeline(dgcExecutionSetPtShade, m, kernelPtShadeSpecialized[m]);
+          }
+
           isDGCExecutionSetAvailable = true;
         } catch (const std::exception &e) {
           std::cerr << "Warning: DGC ExecutionSet initialization failed (" << e.what()
@@ -1398,6 +1470,14 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
             vContext->destroyIndirectExecutionSet(dgcExecutionSetSpecialized);
             dgcExecutionSetSpecialized = VK_NULL_HANDLE;
           }
+          if (dgcLayoutPtShade != VK_NULL_HANDLE) {
+            vContext->destroyIndirectCommandsLayout(dgcLayoutPtShade);
+            dgcLayoutPtShade = VK_NULL_HANDLE;
+          }
+          if (dgcExecutionSetPtShade != VK_NULL_HANDLE) {
+            vContext->destroyIndirectExecutionSet(dgcExecutionSetPtShade);
+            dgcExecutionSetPtShade = VK_NULL_HANDLE;
+          }
           isDGCExecutionSetAvailable = false;
         }
       }
@@ -1405,12 +1485,17 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
       // 4. Query preprocess memory requirements & allocate preprocess buffer
       VkDeviceSize memReqStd = vContext->getGeneratedCommandsMemoryRequirements(
           dgcLayoutStandard, VK_NULL_HANDLE, 32, kernelMaterial);
+      VkDeviceSize memReqPtIsect = vContext->getGeneratedCommandsMemoryRequirements(
+          dgcLayoutPtIntersect, VK_NULL_HANDLE, 1, kernelPtIntersectSecondary);
       VkDeviceSize memReqSpec = 0;
+      VkDeviceSize memReqPtShade = 0;
       if (isDGCExecutionSetAvailable) {
         memReqSpec = vContext->getGeneratedCommandsMemoryRequirements(
             dgcLayoutSpecialized, dgcExecutionSetSpecialized, 32, nullptr);
+        memReqPtShade = vContext->getGeneratedCommandsMemoryRequirements(
+            dgcLayoutPtShade, dgcExecutionSetPtShade, 8, nullptr);
       }
-      dgcPreprocessBufferSize = std::max(memReqStd, memReqSpec);
+      dgcPreprocessBufferSize = std::max(std::max(memReqStd, memReqPtIsect), std::max(memReqSpec, memReqPtShade));
       if (dgcPreprocessBufferSize == 0) {
         dgcPreprocessBufferSize = 2048;
       }
@@ -1463,6 +1548,20 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
       dgcInfoOctant = dgcInfoStandard;
       dgcInfoOctant.maxSequenceCount = 1;
 
+      dgcInfoPtIntersect = dgcInfoStandard;
+      dgcInfoPtIntersect.layout = dgcLayoutPtIntersect;
+      dgcInfoPtIntersect.executionSet = VK_NULL_HANDLE;
+      dgcInfoPtIntersect.sequenceBufferSize = sizeof(uint32_t) * 12;
+      dgcInfoPtIntersect.maxSequenceCount = 1;
+
+      dgcInfoPtShade = dgcInfoStandard;
+      if (isDGCExecutionSetAvailable) {
+        dgcInfoPtShade.layout = dgcLayoutPtShade;
+        dgcInfoPtShade.executionSet = dgcExecutionSetPtShade;
+        dgcInfoPtShade.sequenceBufferSize = sizeof(uint32_t) * 12 * 8;
+        dgcInfoPtShade.maxSequenceCount = 8;
+      }
+
       // 6. Pre-seed templates in dgcSequenceBuffer
 
       // Material templates: slots 0..7 (full PBR)
@@ -1511,6 +1610,19 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
         context->writeBuffer(dgcSequenceBuffer, 13 * sizeof(item128), sizeof(item128), item128);
       }
 
+      // Wavefront Path Tracing templates: slot 28 (Shade ExecutionSet) and slot 29 (Secondary Intersect)
+      {
+        uint32_t itemPtShade[12] = {
+            0u, 0u, 0u, 0u, 0u, renderWidth, renderHeight, sceneTypeVal, isGltfVal, 0u, 1u, 1u
+        };
+        context->writeBuffer(dgcSequenceBuffer, 28 * sizeof(itemPtShade), sizeof(itemPtShade), itemPtShade);
+
+        uint32_t itemPtIsect[12] = {
+            0u, rayCount, 0u, 0u, 0u, renderWidth, renderHeight, sceneTypeVal, isGltfVal, 0u, 1u, 1u
+        };
+        context->writeBuffer(dgcSequenceBuffer, 29 * sizeof(itemPtIsect), sizeof(itemPtIsect), itemPtIsect);
+      }
+
       rebuildDGCBounceBatches();
       isDGCAvailable = true;
     } catch (const std::exception &e) {
@@ -1528,6 +1640,18 @@ void RaySchedulingBench::Setup(IComputeContext &context_ref,
         if (dgcExecutionSetSpecialized != VK_NULL_HANDLE) {
           vContext->destroyIndirectExecutionSet(dgcExecutionSetSpecialized);
           dgcExecutionSetSpecialized = VK_NULL_HANDLE;
+        }
+        if (dgcLayoutPtIntersect != VK_NULL_HANDLE) {
+          vContext->destroyIndirectCommandsLayout(dgcLayoutPtIntersect);
+          dgcLayoutPtIntersect = VK_NULL_HANDLE;
+        }
+        if (dgcLayoutPtShade != VK_NULL_HANDLE) {
+          vContext->destroyIndirectCommandsLayout(dgcLayoutPtShade);
+          dgcLayoutPtShade = VK_NULL_HANDLE;
+        }
+        if (dgcExecutionSetPtShade != VK_NULL_HANDLE) {
+          vContext->destroyIndirectExecutionSet(dgcExecutionSetPtShade);
+          dgcExecutionSetPtShade = VK_NULL_HANDLE;
         }
       }
       if (dgcPreprocessBuffer) {
@@ -1678,7 +1802,6 @@ void RaySchedulingBench::Run(uint32_t config_idx) {
 
     ComputeKernel kTrad = isSer ? kernelRTPSER : getTradKernel(1u);
     if (!kTrad) return;
-    ComputeKernel kClass = kernelClassifySpecialized[1] ? kernelClassifySpecialized[1] : kernelClassify;
 
     auto recordPasses = [&](uint32_t beginPass, uint32_t endPass) {
       for (uint32_t s = beginPass; s < endPass; ++s) {
@@ -1688,21 +1811,23 @@ void RaySchedulingBench::Run(uint32_t config_idx) {
           vContext->dispatch(kTrad, (rayCount + 31) / 32, 1, 1, 32, 1, 1);
         } else {
           uint32_t sampleSeed = seed + s * 7919u;
-          for (size_t b = 0; b < bounceBatches.size(); ++b) {
-            uint32_t bounceSeed = sampleSeed + static_cast<uint32_t>(b) * 7919u;
-            if (bounceBatches[b].pushConstants.size() >= 4 * sizeof(uint32_t)) {
-              std::memcpy(bounceBatches[b].pushConstants.data() + 3 * sizeof(uint32_t),
-                          &bounceSeed, sizeof(uint32_t));
-            }
-          }
-          PushConstantsClassify pcClassify{rayCount, 1, s, sampleSeed, dumpFlag, renderWidth, renderHeight, bounceCapacity, 2, sceneTypeVal, isGltfVal, passes, bounceDepth};
-          vContext->setKernelArg(kClass, 10, sizeof(pcClassify), &pcClassify);
-          vContext->dispatchWorkListSequence(
-              nullptr,
-              kClass, (rayCount + 31) / 32, 1, 1,
+          uint32_t meta = (s & 0xFFu) | ((passes & 0xFFu) << 8u) |
+                          ((dumpFlag & 1u) << 16u) | ((bounceDepth & 0xFFu) << 17u);
+          uint32_t primaryPC[8] = {
+              rayCount, 0u, sampleSeed, meta,
+              renderWidth, renderHeight, sceneTypeVal, isGltfVal
+          };
+          vContext->dispatchWavefrontPathTrace(
+              (s == beginPass) ? kernelReset : nullptr,
+              kernelPtIntersectPrimary, (rayCount + 31u) / 32u,
+              kernelPtIntersectSecondary,
               kernelResolve,
-              kernelBounce, indirectBuffer, bounceBatches, true /* isPingPong */,
-              isDGCAvailable ? &dgcInfoStandard : nullptr, isDGCAvailable ? 3u : 0u);
+              kernelPtShadeSpecialized,
+              indirectBuffer,
+              bounceDepth,
+              primaryPC,
+              (isDGCAvailable && isDGCExecutionSetAvailable) ? &dgcInfoPtShade : nullptr,
+              isDGCAvailable ? &dgcInfoPtIntersect : nullptr);
         }
       }
     };
@@ -1731,6 +1856,13 @@ void RaySchedulingBench::Run(uint32_t config_idx) {
       if (wasBatching) {
         vContext->beginBatch(1, true);
       }
+    }
+    if (isDgc && dumpFlag != 0u && kernelPtTonemap) {
+      struct { uint32_t rayCount; uint32_t spp; uint32_t sceneType; uint32_t pad; } pcTone{
+          rayCount, passes, sceneTypeVal, 0u
+      };
+      vContext->setKernelArg(kernelPtTonemap, 1, sizeof(pcTone), &pcTone);
+      vContext->dispatch(kernelPtTonemap, (rayCount + 31u) / 32u, 1, 1, 32, 1, 1);
     }
     lastCompletedPasses[cfgIdx] = passes;
   };
@@ -2123,16 +2255,16 @@ void RaySchedulingBench::performVisualVerification(bool isInteractive) {
       context->writeBuffer(workListBuffer, 0, zeroCounters.size() * sizeof(uint32_t), zeroCounters.data());
       context->waitIdle();
     }
-    ComputeKernel kClassPt = kernelClassifySpecialized[1] ? kernelClassifySpecialized[1] : kernelClassify;
-    struct {
-      uint32_t rayCount, mode, bounce, seed, dumpRenders, width, height, queueCapacity, spatialPattern, sceneType, isGltf, spp, bounces;
-    } pcClass{rayCount, 1u, 0u, 1337u, 0u, renderWidth, renderHeight, bounceCapacity, 2u, sceneTypeVal, isGltfVal, 1u, bounceDepth};
-    struct { uint32_t resetQueue, dgcMode, bounceIndex; } rpcRes{1u, 3u, 0u};
+    uint32_t meta = (1u << 8u) | ((bounceDepth & 0xFFu) << 17u);
+    uint32_t pcIsect[8] = {
+        rayCount, 0u, 1337u, meta, renderWidth, renderHeight, sceneTypeVal, isGltfVal
+    };
+    struct { uint32_t resetQueue, dgcMode, bounceIndex; } rpcRes{0xFFFFFFFFu, 8u, 0u};
     classifyResolveMs = measureGpuMs([&]() {
-      vContext->setKernelArg(kClassPt, 10, sizeof(pcClass), &pcClass);
+      vContext->setKernelArg(kernelPtIntersectPrimary, 7, sizeof(pcIsect), pcIsect);
       vContext->setKernelArg(kernelResolve, 4, sizeof(rpcRes), &rpcRes);
       vContext->beginBatch(2, true);
-      vContext->dispatch(kClassPt, (rayCount + 31) / 32, 1, 1, 32, 1, 1);
+      vContext->dispatch(kernelPtIntersectPrimary, (rayCount + 31) / 32, 1, 1, 32, 1, 1);
       vContext->dispatch(kernelResolve, 1, 1, 1, 32, 1, 1);
       vContext->endBatch();
     }, 3, 7);
@@ -2182,14 +2314,15 @@ void RaySchedulingBench::performVisualVerification(bool isInteractive) {
   const double shdSpeedup = (shdMHitsTrad > 0.0 && shdMHitsWork > 0.0) ? (shdMHitsWork / shdMHitsTrad) : (shdMsTrad / std::max(0.001, shdMsWork));
 
   KernelResourceUsage mkUsage = vContext->getKernelResourceUsage(kernelTraditionalSpecialized[1] ? kernelTraditionalSpecialized[1] : kernelTraditional);
-  KernelResourceUsage classifyUsage = vContext->getKernelResourceUsage(kernelClassifySpecialized[1] ? kernelClassifySpecialized[1] : kernelClassify);
+  KernelResourceUsage classifyUsage = vContext->getKernelResourceUsage(kernelPtIntersectPrimary ? kernelPtIntersectPrimary : (kernelClassifySpecialized[1] ? kernelClassifySpecialized[1] : kernelClassify));
   uint32_t dgcVgprMin = 0u, dgcVgprMax = 0u, dgcVgprSum = 0u, dgcVgprCount = 0u;
   uint32_t dgcWavesMin = 0u, dgcWavesMax = 0u;
   uint32_t dgcCodeMin = 0u, dgcCodeMax = 0u;
   uint64_t dgcCodeSum = 0u;
   for (uint32_t m = 0; m < 8u; ++m) {
-    if (!kernelMaterialSpecialized[m]) continue;
-    KernelResourceUsage u = vContext->getKernelResourceUsage(kernelMaterialSpecialized[m]);
+    ComputeKernel kSh = kernelPtShadeSpecialized[m] ? kernelPtShadeSpecialized[m] : kernelMaterialSpecialized[m];
+    if (!kSh) continue;
+    KernelResourceUsage u = vContext->getKernelResourceUsage(kSh);
     if (!u.available) continue;
     if (dgcVgprCount == 0u) {
       dgcVgprMin = dgcVgprMax = u.vgprCount;
@@ -2910,6 +3043,24 @@ void RaySchedulingBench::Teardown() {
     context->releaseKernel(kernelMultiLight);
     kernelMultiLight = nullptr;
   }
+  if (kernelPtIntersectPrimary) {
+    context->releaseKernel(kernelPtIntersectPrimary);
+    kernelPtIntersectPrimary = nullptr;
+  }
+  if (kernelPtIntersectSecondary) {
+    context->releaseKernel(kernelPtIntersectSecondary);
+    kernelPtIntersectSecondary = nullptr;
+  }
+  for (uint32_t arch = 0; arch < 8u; ++arch) {
+    if (kernelPtShadeSpecialized[arch]) {
+      context->releaseKernel(kernelPtShadeSpecialized[arch]);
+      kernelPtShadeSpecialized[arch] = nullptr;
+    }
+  }
+  if (kernelPtTonemap) {
+    context->releaseKernel(kernelPtTonemap);
+    kernelPtTonemap = nullptr;
+  }
   if (kernelRTP) {
     context->releaseKernel(kernelRTP);
     kernelRTP = nullptr;
@@ -3002,6 +3153,18 @@ void RaySchedulingBench::Teardown() {
     if (dgcExecutionSetSpecialized != VK_NULL_HANDLE) {
       vContext->destroyIndirectExecutionSet(dgcExecutionSetSpecialized);
       dgcExecutionSetSpecialized = VK_NULL_HANDLE;
+    }
+    if (dgcLayoutPtIntersect != VK_NULL_HANDLE) {
+      vContext->destroyIndirectCommandsLayout(dgcLayoutPtIntersect);
+      dgcLayoutPtIntersect = VK_NULL_HANDLE;
+    }
+    if (dgcLayoutPtShade != VK_NULL_HANDLE) {
+      vContext->destroyIndirectCommandsLayout(dgcLayoutPtShade);
+      dgcLayoutPtShade = VK_NULL_HANDLE;
+    }
+    if (dgcExecutionSetPtShade != VK_NULL_HANDLE) {
+      vContext->destroyIndirectExecutionSet(dgcExecutionSetPtShade);
+      dgcExecutionSetPtShade = VK_NULL_HANDLE;
     }
   }
   if (dgcPreprocessBuffer) {

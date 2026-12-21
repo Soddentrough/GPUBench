@@ -338,6 +338,18 @@ public:
       bool isPingPong = false,
       const DGCExecutionInfo *dgcInfo = nullptr,
       uint32_t dgcMode = 0);
+  void dispatchWavefrontPathTrace(
+      ComputeKernel resetKernel,
+      ComputeKernel primaryIntersectKernel,
+      uint32_t primaryGridX,
+      ComputeKernel secondaryIntersectKernel,
+      ComputeKernel resolveKernel,
+      const std::array<ComputeKernel, 8> &shadeKernels,
+      ComputeBuffer indirectBuffer,
+      uint32_t bounceDepth,
+      const uint32_t primaryPC[8],
+      const DGCExecutionInfo *dgcShadeInfo = nullptr,
+      const DGCExecutionInfo *dgcIntersectInfo = nullptr);
   void dispatchRayTracingIndirect(ComputeKernel kernel, ComputeBuffer indirectBuffer,
                                  VkDeviceSize offset = 0);
 

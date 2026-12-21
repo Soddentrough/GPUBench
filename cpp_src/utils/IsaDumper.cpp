@@ -202,7 +202,7 @@ static std::vector<BenchmarkMapping> getBenchmarkMappings() {
       {"RayScheduling", rsAliases, {20}, "RT Scheduling — Wavefront Classify / Stream Compaction (16B Ballot)", "rt_scheduling_device_generated_commands_classify.comp.spv", "", "", "", "", {{0u, 3u}}},
       {"RayScheduling", rsAliases, {1}, "RT Scheduling — Wavefront Material (Legacy Indirect)", "rt_scheduling_device_generated_commands_material.comp.spv", "", "", "", "", {{0u, 0u}}},
       {"RayScheduling", rsAliases, {2}, "RT Scheduling — DGC Material (ExecutionSet)", "rt_scheduling_device_generated_commands_material.comp.spv", "", "", "", "", {{0u, 0u}}},
-      {"RayScheduling", rsAliases, {5, 8}, "RT Scheduling — DGC Path Tracing Bounce", "rt_scheduling_device_generated_commands_bounce.comp.spv", "", "", "", "", {{0u, 0u}}},
+      {"RayScheduling", rsAliases, {5, 8}, "RT Scheduling — Wavefront DGC Path Tracing Shade", "rt_scheduling_pt_shade.comp.spv", "", "", "", "", {{0u, 0u}}},
       {"RayScheduling", rsAliases, {13}, "RT Scheduling — DGC Octant Bounce", "rt_scheduling_device_generated_commands_bounce.comp.spv", "", "", "", "", {{0u, 2u}}},
       {"RayScheduling", rsAliases, {15}, "RT Scheduling — DGC Multi-Light", "rt_scheduling_device_generated_commands_light.comp.spv", "", ""},
       {"RayScheduling", rsAliases, {10}, "RT Scheduling — RTP Baseline", "rt_scheduling.rgen.spv", "", "", "", "", {{0u, 7u}}},

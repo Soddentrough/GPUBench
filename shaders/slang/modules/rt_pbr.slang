@@ -1074,3 +1074,279 @@ public float3 evalProceduralMaterialBSDFWithRayQuery(
     computeProceduralVisibility(tlas, rq, sceneType, matId, hitPos, normal, inDir, enableShadows, rng, shadowVis, aux);
     return evalProceduralMaterialBSDF(sceneType, matId, specializedArch, normal, inDir, hitPos, enableShadows, directOnly, shadowVis, aux);
 }
+
+// ============================================================================
+// Shared Multi-Archetype Path Tracing Helpers (Megakernel & Wavefront Parity)
+// ============================================================================
+
+public float3 quantizeFp16Rgb(float3 c) {
+    float2 xy = unpackHalf2x16_spv(packHalf2x16_spv(c.xy));
+    float2 z0 = unpackHalf2x16_spv(packHalf2x16_spv(float2(c.z, 0.0)));
+    return float3(xy, z0.x);
+}
+
+public uint resolvePathTraceArchetype(
+    uint sceneType,
+    uint isGltf,
+    uint primId,
+    float3 hitPos,
+    float3 normal,
+    StructuredBuffer<uint> triMatBuf,
+    StructuredBuffer<GltfMaterialGpu> matBuf
+) {
+    if (isGltf != 0u) {
+        return matBuf[triMatBuf[primId]].archetype & 7u;
+    }
+    return computeMaterialId(sceneType, primId, hitPos, normal) & 7u;
+}
+
+public void evalPathTraceHit(
+    RaytracingAccelerationStructure tlas,
+    inout RayQuery<RAY_FLAG_NONE> rq,
+    StructuredBuffer<float> vbuf,
+    StructuredBuffer<GltfMaterialGpu> matBuf,
+    StructuredBuffer<uint> triMatBuf,
+    StructuredBuffer<TextureHeaderGpu> texHeaders,
+    StructuredBuffer<uint> texPixels,
+    uint sceneType,
+    uint isGltf,
+    uint bounceIndex,
+    uint specializedArch,
+    float3 hitPos,
+    uint primId,
+    float2 rawBary,
+    float3 inDir,
+    inout uint rng,
+    out float3 directAndEmissive,
+    out float3 bsdfWeight,
+    out float3 nextOrigin,
+    out float3 nextDir,
+    out bool terminatePath,
+    bool hasPrecomputedNormal,
+    float3 precomputedNormal
+) {
+    float2 bary = unpackUnorm2x16_spv(packUnorm2x16_spv(rawBary));
+    float3 V = -inDir;
+    float rayOffset = (isGltf != 0u) ? 0.05 : 0.005;
+
+    float3 N;
+    float3 baseColor = float3(0.72);
+    float3 emissive = float3(0.0);
+    float roughness = 0.45;
+    float metallic = 0.0;
+    float ao = 1.0;
+    float ior = 1.5;
+    float transmission = 0.0;
+    uint arch = 0u;
+
+    if (isGltf != 0u) {
+        uint matId = triMatBuf[primId];
+        if (WaveActiveAllEqual(matId)) {
+            matId = WaveReadLaneFirst(matId);
+        }
+        GltfMaterialGpu mat = matBuf[matId];
+        float3 interpHitPos, geomNormal, smoothNormal;
+        float4 tangent;
+        float2 uv;
+        bool needTangent = (bounceIndex == 0u && mat.normalTexIdx >= 0);
+        unpackGltfHit(vbuf, primId, bary, needTangent, interpHitPos, geomNormal, smoothNormal, tangent, uv);
+
+        N = smoothNormal;
+        if (needTangent && length(tangent.xyz) > 0.01) {
+            float3 mapNorm = sampleTexture(texHeaders, texPixels, uint(mat.normalTexIdx), uv).rgb * 2.0 - 1.0;
+            mapNorm.xy *= mat.normalScale;
+            float3 T = normalize(tangent.xyz - dot(tangent.xyz, N) * N);
+            float3 B = cross(N, T) * tangent.w;
+            N = normalize(T * mapNorm.x + B * mapNorm.y + N * mapNorm.z);
+        }
+        if (dot(N, inDir) > 0.0) {
+            N = -N;
+        }
+
+        baseColor = mat.baseColorFactor.rgb;
+        if (mat.baseColorTexIdx >= 0) {
+            baseColor *= pow(sampleTexture(texHeaders, texPixels, uint(mat.baseColorTexIdx), uv).rgb, float3(2.2));
+        }
+
+        roughness = mat.roughnessFactor;
+        metallic = mat.metallicFactor;
+        if (mat.metallicRoughnessTexIdx >= 0) {
+            float4 mr = sampleTexture(texHeaders, texPixels, uint(mat.metallicRoughnessTexIdx), uv);
+            roughness *= mr.g;
+            metallic *= mr.b;
+        }
+        roughness = clamp(roughness, 0.04, 1.0);
+        metallic = clamp(metallic, 0.0, 1.0);
+
+        if (mat.occlusionTexIdx >= 0) {
+            ao = sampleTexture(texHeaders, texPixels, uint(mat.occlusionTexIdx), uv).r;
+        }
+
+        emissive = mat.emissiveFactor.rgb;
+        if (mat.emissiveTexIdx >= 0) {
+            emissive *= pow(sampleTexture(texHeaders, texPixels, uint(mat.emissiveTexIdx), uv).rgb, float3(2.2));
+        }
+
+        ior = mat.ior;
+        transmission = mat.transmissionFactor;
+        arch = (specializedArch < 8u) ? specializedArch : (mat.archetype & 7u);
+    } else {
+        N = hasPrecomputedNormal
+            ? precomputedNormal
+            : quantizeOctDir(computeSmoothNormal(vbuf, sceneType, 0u, primId, hitPos, inDir, float2(0.0)));
+        uint matId = computeMaterialId(sceneType, primId, hitPos, N) & 7u;
+        arch = (specializedArch < 8u) ? specializedArch : matId;
+        if (sceneType == SCENE_OUTDOOR_TERRAIN) {
+            getProceduralTerrainMaterial(primId, hitPos, N, baseColor, roughness, metallic);
+        } else {
+            baseColor = getSceneArchetypeAlbedo(sceneType, arch);
+            roughness = 0.45;
+            metallic = 0.0;
+        }
+        ior = 1.5;
+        transmission = (arch == 2u) ? 0.9 : 0.0;
+    }
+
+    // Precompute Archetype 4 (Weathered Rust FBM) once per hit before light loop
+    float3 effAlbedo = baseColor;
+    float effRough = roughness;
+    float effMetal = metallic;
+    uint directArch = arch;
+    uint directSpecArch = specializedArch;
+    if (arch == 4u) {
+        float rustNoise = rustFBM3D(hitPos * 0.05);
+        float rustFine = noise3D(hitPos * 0.2) * 0.5 + 0.5;
+        float rustVal = rustNoise * 0.80 + rustFine * 0.20;
+        float rustMask = smoothstep(0.44, 0.54, rustVal);
+        float3 rustAlbedo = lerp(float3(0.85, 0.38, 0.12), float3(0.35, 0.16, 0.08), rustFine);
+        effAlbedo = lerp(baseColor, rustAlbedo, rustMask);
+        effRough = lerp(roughness, 0.85, rustMask);
+        effMetal = lerp(metallic, 0.0, rustMask);
+        directArch = 0u;
+        directSpecArch = (specializedArch == 4u) ? 0u : specializedArch;
+    }
+
+    // Direct illumination + NEE shadow rays using full 8-archetype BSDF evaluator
+    float3 direct = float3(0.0);
+    if (sceneType == SCENE_SHOWROOM_STUDIO) {
+        for (int i = 0; i < 3; ++i) {
+            float3 sDir, sCol;
+            getStudioLight(i, sDir, sCol);
+            float ndl = dot(N, sDir);
+            if (ndl > 0.0 || arch == 1u || arch == 7u) {
+                bool occluded = (ndl > 0.0) ? traceShadowRay(tlas, rq, hitPos, N, sDir, 5000.0) : false;
+                if (!occluded) {
+                    direct += evaluateMaterialArchetypeDirect(directArch, directSpecArch, hitPos, effAlbedo, effRough, effMetal, ior, N, V, sDir, sCol, ao);
+                }
+            }
+        }
+    } else if (sceneType == SCENE_INDOOR_ATRIUM) {
+        float3 sunDir, sunColor;
+        getSceneSunParams(sceneType, sunDir, sunColor);
+        float sNdl = dot(N, sunDir);
+        if (sNdl > 0.0 || arch == 1u || arch == 7u) {
+            bool occluded = (sNdl > 0.0) ? traceShadowRay(tlas, rq, hitPos, N, sunDir, (isGltf != 0u) ? 5000.0 : 2000.0) : false;
+            if (!occluded) {
+                direct += evaluateMaterialArchetypeDirect(directArch, directSpecArch, hitPos, effAlbedo, effRough, effMetal, ior, N, V, sunDir, sunColor, ao);
+            }
+        }
+        for (int li = 0; li < 3; ++li) {
+            float3 lPos, lCol;
+            getAtriumLantern(li, lPos, lCol);
+            float3 toL = lPos - hitPos;
+            float d2 = dot(toL, toL);
+            float d = sqrt(d2);
+            float3 L = toL / max(d, 0.001);
+            float lNdl = dot(N, L);
+            if (lNdl > 0.0 || arch == 1u || arch == 7u) {
+                bool occluded = (lNdl > 0.0) ? traceShadowRay(tlas, rq, hitPos, N, L, d - 0.1) : false;
+                if (!occluded) {
+                    float atten = 1.0 / (1.0 + 0.000004 * d2);
+                    direct += evaluateMaterialArchetypeDirect(directArch, directSpecArch, hitPos, effAlbedo, effRough, effMetal, ior, N, V, L, lCol * atten, ao);
+                }
+            }
+        }
+    } else {
+        // SCENE_OUTDOOR_TERRAIN & SCENE_AAA_FOREST
+        float3 sunDir, sunColor;
+        getSceneSunParams(sceneType, sunDir, sunColor);
+        float sNdl = dot(N, sunDir);
+        if (sNdl > 0.0 || arch == 1u || arch == 7u) {
+            bool occluded = (sNdl > 0.0) ? traceShadowRay(tlas, rq, hitPos, N, sunDir, (isGltf != 0u) ? 5000.0 : 2000.0) : false;
+            if (!occluded) {
+                direct += evaluateMaterialArchetypeDirect(directArch, directSpecArch, hitPos, effAlbedo, effRough, effMetal, ior, N, V, sunDir, sunColor, ao);
+            }
+        }
+        // Soft sky-dome fill light (unshadowed)
+        float3 fillDir = normalize(float3(-0.35, 0.25, 0.90));
+        float3 fillRad = evalOutdoorSky(N) * 0.35;
+        direct += evaluateMaterialArchetypeDirect(directArch, directSpecArch, hitPos, effAlbedo, effRough, effMetal, ior, N, V, fillDir, fillRad, ao);
+    }
+
+    if (bounceIndex > 0u) {
+        direct += effAlbedo * evalSky(sceneType, N) * 0.12;
+    }
+
+    // Dielectric Glass / Water handling
+    if (arch == 2u || transmission > 0.5) {
+        float cosTheta = clamp(dot(V, N), 0.0, 1.0);
+        float F = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
+        float3 refl = reflect(inDir, N);
+        float3 transBase = lerp(float3(0.02, 0.025, 0.03), evalSky(sceneType, refl), F) * (1.0 - 0.5 * F);
+        direct += transBase;
+        directAndEmissive = emissive + direct;
+        if (bounceIndex == 0u) {
+            nextDir = quantizeOctDir(refl);
+            bsdfWeight = quantizeFp16Rgb(float3(max(F, 0.15)));
+            nextOrigin = hitPos + N * rayOffset;
+            terminatePath = false;
+        } else {
+            nextDir = float3(0.0, 1.0, 0.0);
+            bsdfWeight = float3(0.0);
+            nextOrigin = float3(0.0);
+            terminatePath = true;
+        }
+        return;
+    }
+
+    directAndEmissive = emissive + direct;
+    terminatePath = false;
+    nextOrigin = float3(0.0);
+    nextDir = float3(0.0, 1.0, 0.0);
+    bsdfWeight = float3(0.0);
+
+    // Russian Roulette starting at bounce 2
+    if (bounceIndex >= 2u && randFloat(rng) < 0.4) {
+        terminatePath = true;
+        return;
+    }
+
+    float u1 = randFloat(rng);
+    float u2 = randFloat(rng);
+    float3 bDir;
+    float3 weight;
+
+    if ((arch == 5u || arch == 6u) && u2 < max(effMetal, 0.35)) {
+        float3 refl = reflect(inDir, N);
+        float coatRough = (arch == 5u) ? 0.08 : 0.12;
+        float3 jitterVec = (float3(u1, u2, frac(u1 * 31.7)) * 2.0 - 1.0) * (coatRough * 0.4);
+        bDir = normalize(refl + jitterVec);
+        weight = lerp(float3(0.15), effAlbedo, effMetal);
+    } else if ((arch == 0u || arch == 4u) && effMetal > 0.1 && u2 < effMetal) {
+        float3 refl = reflect(inDir, N);
+        float3 jitterVec = (float3(u1, u2, frac(u1 * 31.7)) * 2.0 - 1.0) * (effRough * 0.4);
+        bDir = normalize(refl + jitterVec);
+        weight = lerp(float3(0.04), effAlbedo, effMetal);
+    } else {
+        bDir = alignToNormal(cosineSampleHemisphere(u1, u2), N);
+        weight = (1.0 - effMetal) * effAlbedo;
+    }
+
+    if (dot(bDir, N) <= 0.0) {
+        bDir = reflect(inDir, N);
+    }
+
+    nextDir = quantizeOctDir(bDir);
+    bsdfWeight = quantizeFp16Rgb(weight);
+    nextOrigin = hitPos + N * rayOffset;
+}
